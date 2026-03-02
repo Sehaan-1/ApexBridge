@@ -1,0 +1,31 @@
+"""ApexBridge: a typed, security-hardened Salesforce client.
+
+Phase 1 rebuilds the useful public surface of ``simple-salesforce`` slice by
+slice. Phase 2 adds a personal CRM workbench on top of it. Everything that
+downstream code may rely on is re-exported here, so no consumer needs to import
+private modules.
+"""
+
+from apexbridge._version import __version__
+from apexbridge.exceptions import (
+    SalesforceAuthenticationFailed,
+    SalesforceError,
+    SalesforceExpiredSession,
+    SalesforceGeneralError,
+    SalesforceMalformedRequest,
+    SalesforceMoreThanOneRecord,
+    SalesforceRefusedRequest,
+    SalesforceResourceNotFound,
+)
+
+__all__ = [
+    "SalesforceAuthenticationFailed",
+    "SalesforceError",
+    "SalesforceExpiredSession",
+    "SalesforceGeneralError",
+    "SalesforceMalformedRequest",
+    "SalesforceMoreThanOneRecord",
+    "SalesforceRefusedRequest",
+    "SalesforceResourceNotFound",
+    "__version__",
+]
