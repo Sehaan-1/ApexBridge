@@ -1,0 +1,80 @@
+[build-system]
+requires = ["hatchling>=1.27"]
+build-backend = "hatchling.build"
+
+[project]
+name = "apexbridge"
+dynamic = ["version"]
+description = "Typed, security-hardened Salesforce client with a personal CRM workbench on top."
+readme = "README.md"
+requires-python = ">=3.10"
+keywords = ["salesforce", "soql", "bulk-api", "metadata-api", "crm"]
+classifiers = [
+  "Development Status :: 2 - Pre-Alpha",
+  "Environment :: Console",
+  "Intended Audience :: Developers",
+  "Operating System :: OS Independent",
+  "Programming Language :: Python :: 3 :: Only",
+  "Programming Language :: Python :: 3.10",
+  "Programming Language :: Python :: 3.11",
+  "Programming Language :: Python :: 3.12",
+  "Programming Language :: Python :: 3.13",
+  "Topic :: Software Development :: Libraries :: Python Modules",
+  "Typing :: Typed",
+]
+# Runtime dependencies are added slice by slice; see docs/ROADMAP.md.
+dependencies = []
+
+[tool.hatch.version]
+path = "src/apexbridge/_version.py"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/apexbridge"]
+
+[dependency-groups]
+dev = [
+  "mypy>=1.11",
+  "pytest>=8.3",
+  "pytest-cov>=5.0",
+  "responses>=0.25",
+  "ruff>=0.6",
+  "types-requests>=2.32",
+]
+
+[tool.ruff]
+line-length = 100
+target-version = "py310"
+src = ["src", "tests"]
+
+[tool.ruff.lint]
+select = ["E", "F", "W", "I", "N", "UP", "B", "C4", "SIM", "RUF", "S"]
+
+[tool.ruff.lint.isort]
+known-first-party = ["apexbridge"]
+
+[tool.ruff.lint.per-file-ignores]
+# Upstream simple-salesforce class names are a compatibility contract.
+"src/apexbridge/exceptions.py" = ["N818"]
+# Tests round-trip our own exception objects through pickle.
+"tests/**" = ["S101", "S301", "S603"]
+
+[tool.mypy]
+python_version = "3.10"
+strict = true
+warn_unreachable = true
+files = ["src", "tests"]
+
+[tool.pytest.ini_options]
+minversion = "8.0"
+addopts = "-ra --strict-config --strict-markers --import-mode=importlib"
+testpaths = ["tests"]
+
+[tool.coverage.run]
+branch = true
+source = ["apexbridge"]
+relative_files = true
+
+[tool.coverage.report]
+show_missing = true
+skip_covered = true
+fail_under = 95
