@@ -145,4 +145,5 @@ def test_auth_failure_pickles_code_and_message() -> None:
     assert isinstance(restored, exc.SalesforceAuthenticationFailed)
     assert restored.code == "invalid_client"
     assert restored.message == "client is unknown"
+    assert restored.status == error.status
     assert str(restored) == str(error)

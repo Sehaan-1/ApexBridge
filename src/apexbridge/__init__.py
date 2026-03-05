@@ -17,12 +17,14 @@ from apexbridge.exceptions import (
     SalesforceRefusedRequest,
     SalesforceResourceNotFound,
 )
+from apexbridge.login import SalesforceLogin
 
 __all__ = [
     "SalesforceAuthenticationFailed",
     "SalesforceError",
     "SalesforceExpiredSession",
     "SalesforceGeneralError",
+    "SalesforceLogin",
     "SalesforceMalformedRequest",
     "SalesforceMoreThanOneRecord",
     "SalesforceRefusedRequest",
