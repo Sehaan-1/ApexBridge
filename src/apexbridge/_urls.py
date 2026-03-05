@@ -15,8 +15,11 @@ __all__ = [
     "SALESFORCE_HOST_SUFFIXES",
     "SalesforceUrlError",
     "normalise_login_domain",
+    "validate_instance_path",
     "validate_instance_url",
 ]
+
+_SERVICE_PATH_PREFIX = "/services/data/"
 
 SALESFORCE_HOST_SUFFIXES = (".salesforce.com", ".salesforce.mil", ".cloudforce.com")
 _LOGIN_HOSTS = {"login": "login.salesforce.com", "test": "test.salesforce.com"}
@@ -91,3 +94,39 @@ def validate_instance_url(instance_url: str) -> str:
         raise SalesforceUrlError("instance_url must not contain a path")
 
     return f"https://{host}"
+
+
+def validate_instance_path(path: str) -> str:
+    """Validate a same-instance path such as a ``nextRecordsUrl``.
+
+    Only paths under ``/services/data/`` are accepted, and the result can be
+    appended to a validated instance URL without a second authority slipping in
+    through a host, scheme, backslash, or encoded traversal segment.
+    """
+    if not isinstance(path, str) or not path.strip():
+        raise SalesforceUrlError("path must be a non-empty string")
+
+    candidate = path.strip()
+    if "\\" in candidate or any(ch.isspace() or ord(ch) < 0x20 for ch in candidate):
+        raise SalesforceUrlError(
+            "path must not contain whitespace, control characters, or backslashes"
+        )
+
+    parsed = urlsplit(candidate)
+    if parsed.scheme or parsed.netloc:
+        raise SalesforceUrlError("path must be relative to the authenticated instance")
+    if not candidate.startswith(_SERVICE_PATH_PREFIX):
+        raise SalesforceUrlError("path must start with /services/data/")
+    if parsed.fragment:
+        raise SalesforceUrlError("path must not contain a fragment")
+
+    raw_path = candidate.split("?", 1)[0]
+    if "//" in raw_path:
+        raise SalesforceUrlError("path must not contain an empty segment")
+    lowered = raw_path.lower()
+    if "%2e" in lowered or "%2f" in lowered or "%5c" in lowered:
+        raise SalesforceUrlError("path must not contain encoded traversal characters")
+    if any(segment in (".", "..") for segment in raw_path.split("/")):
+        raise SalesforceUrlError("path must not contain traversal segments")
+
+    return candidate

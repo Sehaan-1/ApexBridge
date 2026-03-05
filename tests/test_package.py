@@ -6,6 +6,9 @@ import importlib.resources
 import apexbridge
 
 EXPECTED_PUBLIC_NAMES = {
+    "DEFAULT_API_VERSION",
+    "SFType",
+    "Salesforce",
     "SalesforceAuthenticationFailed",
     "SalesforceError",
     "SalesforceExpiredSession",

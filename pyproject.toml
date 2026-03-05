@@ -27,6 +27,7 @@ dependencies = [
   "pydantic>=2.7",
   "PyJWT[crypto]>=2.8",
   "requests>=2.32",
+  "tenacity>=8.5",
 ]
 
 [tool.hatch.version]

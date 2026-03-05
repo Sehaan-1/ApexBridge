@@ -20,8 +20,8 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 | PR | Slice | State |
 | --- | --- | --- |
 | #1 | Repo & toolchain scaffold, exception hierarchy | merged |
-| #2 | Authentication & session layer | in review |
-| #3 | Core client, SObject CRUD, request hardening | planned |
+| #2 | Authentication & session layer | merged |
+| #3 | Core client, SObject CRUD, request hardening | in review |
 | #4 | SOQL/SOSL engine and safe formatting | planned |
 | #5 | Bulk API 2.0 | planned |
 | #6 | Metadata & org describe | planned |
@@ -75,6 +75,25 @@ and free of paths, ports, query strings, and embedded credentials. Token
 requests never follow redirects, so credentials cannot be replayed to another
 host. Keep credentials in environment variables or an untracked `.env`.
 
+
+## Core client
+
+```python
+from apexbridge import Salesforce
+
+sf = Salesforce(instance_url="https://acme.my.salesforce.com", session_id="00D...!AQ4AQ")
+
+account = sf.Account.create({"Name": "Acme"})
+sf.Account.update(account["id"], {"Industry": "Software"})
+record = sf.Account.get(account["id"])
+sf.Account.delete(account["id"])
+```
+
+`Salesforce.from_login(login)` reuses a completed `SalesforceLogin` session and
+headers. Every request URL is rebuilt from the instance URL, record IDs are
+validated before they become path segments, and redirects are never followed.
+Transient 5xx and 429 responses are retried only for idempotent methods, so a
+create is never duplicated by the retry policy.
 
 ## Development
 
