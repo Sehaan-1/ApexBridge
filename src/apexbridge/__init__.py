@@ -7,6 +7,7 @@ private modules.
 """
 
 from apexbridge._version import __version__
+from apexbridge.api import DEFAULT_API_VERSION, Salesforce, SFType
 from apexbridge.exceptions import (
     SalesforceAuthenticationFailed,
     SalesforceError,
@@ -20,6 +21,9 @@ from apexbridge.exceptions import (
 from apexbridge.login import SalesforceLogin
 
 __all__ = [
+    "DEFAULT_API_VERSION",
+    "SFType",
+    "Salesforce",
     "SalesforceAuthenticationFailed",
     "SalesforceError",
     "SalesforceExpiredSession",
