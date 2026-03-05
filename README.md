@@ -19,8 +19,8 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 
 | PR | Slice | State |
 | --- | --- | --- |
-| #1 | Repo & toolchain scaffold, exception hierarchy | in review |
-| #2 | Authentication & session layer | planned |
+| #1 | Repo & toolchain scaffold, exception hierarchy | merged |
+| #2 | Authentication & session layer | in review |
 | #3 | Core client, SObject CRUD, request hardening | planned |
 | #4 | SOQL/SOSL engine and safe formatting | planned |
 | #5 | Bulk API 2.0 | planned |
@@ -31,6 +31,50 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 
 The full breakdown, including the libraries adopted per slice and the Phase 2
 use-case options, lives in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+
+## Authentication
+
+`SalesforceLogin` covers the four flows most orgs use. The direct flow makes no
+network call, which makes it the right one for tests and for token handoff from
+another process.
+
+```python
+from apexbridge import SalesforceLogin
+
+# 1. Existing session: no network call
+login = SalesforceLogin(instance_url="https://acme.my.salesforce.com", session_id="00D...!AQ4AQ")
+
+# 2. Connected-app password flow (add domain="test" for sandbox)
+login = SalesforceLogin(
+    username="me@example.com",
+    password="...",
+    security_token="...",
+    consumer_key="...",
+    consumer_secret="...",
+)
+
+# 3. JWT bearer: no stored password, signs a short-lived assertion
+login = SalesforceLogin(
+    username="me@example.com",
+    consumer_key="...",
+    consumer_secret="...",
+    privatekey_file="server.key",
+)
+
+# 4. OAuth2 client credentials
+login = SalesforceLogin(consumer_key="...", consumer_secret="...")
+
+login.instance_url  # https://acme.my.salesforce.com
+login.session_id  # access token
+```
+
+`domain` accepts `"login"`, `"test"`, a My Domain label (`"acme"` expands to
+`acme.my.salesforce.com`), or a full Salesforce host. Instance URLs are
+canonicalised and rejected unless they are HTTPS, on a Salesforce-owned domain,
+and free of paths, ports, query strings, and embedded credentials. Token
+requests never follow redirects, so credentials cannot be replayed to another
+host. Keep credentials in environment variables or an untracked `.env`.
+
 
 ## Development
 

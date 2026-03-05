@@ -114,14 +114,18 @@ class SalesforceAuthenticationFailed(SalesforceError):
     code, matching how ``simple-salesforce`` reports login failures.
     """
 
-    def __init__(self, code: str | int = "unknown", message: str = "") -> None:
+    def __init__(
+        self, code: str | int = "unknown", message: str = "", status: int | None = None
+    ) -> None:
         self.code = code
         self.message = message
-        status = code if isinstance(code, int) else 401
-        super().__init__(url="", status=status, resource_name="", content=message)
+        effective_status = (
+            status if status is not None else (code if isinstance(code, int) else 401)
+        )
+        super().__init__(url="", status=effective_status, resource_name="", content=message)
 
     def _render_message(self) -> str:
         return f"{self.code}: {self.message}"
 
     def __reduce__(self) -> tuple[type[SalesforceError], tuple[Any, ...]]:
-        return type(self), (self.code, self.message)
+        return type(self), (self.code, self.message, self.status)

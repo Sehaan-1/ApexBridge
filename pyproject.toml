@@ -23,7 +23,11 @@ classifiers = [
   "Typing :: Typed",
 ]
 # Runtime dependencies are added slice by slice; see docs/ROADMAP.md.
-dependencies = []
+dependencies = [
+  "pydantic>=2.7",
+  "PyJWT[crypto]>=2.8",
+  "requests>=2.32",
+]
 
 [tool.hatch.version]
 path = "src/apexbridge/_version.py"
@@ -55,8 +59,10 @@ known-first-party = ["apexbridge"]
 [tool.ruff.lint.per-file-ignores]
 # Upstream simple-salesforce class names are a compatibility contract.
 "src/apexbridge/exceptions.py" = ["N818"]
+# OAuth field and endpoint names ("token_type", token path) are not secrets.
+"src/apexbridge/login.py" = ["S105"]
 # Tests round-trip our own exception objects through pickle.
-"tests/**" = ["S101", "S301", "S603"]
+"tests/**" = ["S101", "S105", "S106", "S301", "S603"]
 
 [tool.mypy]
 python_version = "3.10"
