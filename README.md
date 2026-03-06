@@ -21,8 +21,8 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 | --- | --- | --- |
 | #1 | Repo & toolchain scaffold, exception hierarchy | merged |
 | #2 | Authentication & session layer | merged |
-| #3 | Core client, SObject CRUD, request hardening | in review |
-| #4 | SOQL/SOSL engine and safe formatting | planned |
+| #3 | Core client, SObject CRUD, request hardening | merged |
+| #4 | SOQL/SOSL engine and safe formatting | in review |
 | #5 | Bulk API 2.0 | planned |
 | #6 | Metadata & org describe | planned |
 | #7 | Incremental local mirror | planned |
@@ -94,6 +94,22 @@ headers. Every request URL is rebuilt from the instance URL, record IDs are
 validated before they become path segments, and redirects are never followed.
 Transient 5xx and 429 responses are retried only for idempotent methods, so a
 create is never duplicated by the retry policy.
+
+## Queries
+
+```python
+from apexbridge import format_soql
+
+result = sf.query(format_soql("SELECT Id, Name FROM Account WHERE Name = {name}", name="Acme"))
+for record in sf.query_all_iter("SELECT Id FROM Contact"):
+    ...
+records = sf.query_all("SELECT Id FROM Contact")
+```
+
+`format_soql` quotes and escapes values by type; `{value:like}` escapes LIKE
+wildcards and `{value:literal}` injects a trusted fragment raw. `query_more`
+accepts only same-instance `/services/data/` paths, so a pagination URL cannot
+redirect the session token.
 
 ## Development
 

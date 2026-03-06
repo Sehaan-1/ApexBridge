@@ -19,6 +19,8 @@ EXPECTED_PUBLIC_NAMES = {
     "SalesforceRefusedRequest",
     "SalesforceResourceNotFound",
     "__version__",
+    "format_external_id",
+    "format_soql",
 }
 
 
