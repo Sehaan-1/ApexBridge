@@ -18,6 +18,7 @@ from apexbridge.exceptions import (
     SalesforceRefusedRequest,
     SalesforceResourceNotFound,
 )
+from apexbridge.format import format_external_id, format_soql
 from apexbridge.login import SalesforceLogin
 
 __all__ = [
@@ -34,4 +35,6 @@ __all__ = [
     "SalesforceRefusedRequest",
     "SalesforceResourceNotFound",
     "__version__",
+    "format_external_id",
+    "format_soql",
 ]

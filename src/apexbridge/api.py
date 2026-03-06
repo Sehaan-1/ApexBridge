@@ -9,7 +9,7 @@ segments, so a hostile ID cannot escape the authenticated org.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Iterator, Mapping
 from datetime import datetime
 from typing import Any, Final, cast
 from urllib.parse import quote
@@ -363,6 +363,81 @@ class Salesforce:
             headers=headers,
         )
         return _decode(response)
+
+    def query(
+        self,
+        query: str,
+        include_deleted: bool = False,
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Run a SOQL query and return the decoded result page.
+
+        ``include_deleted`` selects ``queryAll/`` so soft-deleted records are
+        returned as well.
+        """
+        endpoint = "queryAll/" if include_deleted else "query/"
+        response = self._call_salesforce(
+            "GET",
+            f"{self.base_url}/{endpoint}",
+            params={"q": query},
+            headers=headers,
+        )
+        return _json_object(response)
+
+    def query_more(
+        self, next_records_path: str, *, headers: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Fetch the next result page from a ``nextRecordsUrl`` path.
+
+        Only same-instance paths under ``/services/data/`` are accepted, so a
+        crafted value cannot redirect the session token to another host.
+        """
+        path = validate_instance_path(next_records_path)
+        response = self._call_salesforce("GET", f"{self.instance_url}{path}", headers=headers)
+        return _json_object(response)
+
+    def query_all_iter(
+        self,
+        query: str,
+        include_deleted: bool = False,
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> Iterator[dict[str, Any]]:
+        """Yield every record for ``query`` without materialising all pages."""
+        result = self.query(query, include_deleted=include_deleted, headers=headers)
+        while True:
+            yield from result["records"]
+            if result["done"]:
+                return
+            result = self.query_more(result["nextRecordsUrl"], headers=headers)
+
+    def query_all(
+        self,
+        query: str,
+        include_deleted: bool = False,
+        *,
+        headers: Mapping[str, str] | None = None,
+    ) -> dict[str, Any]:
+        """Return every record for ``query`` in one ``records`` list."""
+        records = list(self.query_all_iter(query, include_deleted=include_deleted, headers=headers))
+        return {"records": records, "totalSize": len(records), "done": True}
+
+    def search(self, search: str, *, headers: Mapping[str, str] | None = None) -> dict[str, Any]:
+        """Run a fully formatted SOSL search, for example ``FIND {Waldo}``."""
+        response = self._call_salesforce(
+            "GET",
+            f"{self.base_url}/search/",
+            params={"q": search},
+            headers=headers,
+        )
+        return _json_object(response)
+
+    def quick_search(
+        self, search: str, *, headers: Mapping[str, str] | None = None
+    ) -> dict[str, Any]:
+        """Wrap a plain search term in ``FIND {...}`` and run it as SOSL."""
+        return self.search(f"FIND {{{search}}}", headers=headers)
 
     def _ensure_owned_url(self, url: str) -> None:
         if not isinstance(url, str) or not url.startswith(f"{self.base_url}/"):
