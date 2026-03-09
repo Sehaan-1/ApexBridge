@@ -8,6 +8,14 @@ private modules.
 
 from apexbridge._version import __version__
 from apexbridge.api import DEFAULT_API_VERSION, Salesforce, SFType
+from apexbridge.bulk2 import (
+    Bulk2ColumnDelimiter,
+    Bulk2JobState,
+    Bulk2LineEnding,
+    Bulk2Operation,
+    Bulk2ResultsType,
+    SFBulk2Type,
+)
 from apexbridge.exceptions import (
     SalesforceAuthenticationFailed,
     SalesforceError,
@@ -23,6 +31,12 @@ from apexbridge.login import SalesforceLogin
 
 __all__ = [
     "DEFAULT_API_VERSION",
+    "Bulk2ColumnDelimiter",
+    "Bulk2JobState",
+    "Bulk2LineEnding",
+    "Bulk2Operation",
+    "Bulk2ResultsType",
+    "SFBulk2Type",
     "SFType",
     "Salesforce",
     "SalesforceAuthenticationFailed",
