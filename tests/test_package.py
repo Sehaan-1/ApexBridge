@@ -6,7 +6,13 @@ import importlib.resources
 import apexbridge
 
 EXPECTED_PUBLIC_NAMES = {
+    "Bulk2ColumnDelimiter",
+    "Bulk2JobState",
+    "Bulk2LineEnding",
+    "Bulk2Operation",
+    "Bulk2ResultsType",
     "DEFAULT_API_VERSION",
+    "SFBulk2Type",
     "SFType",
     "Salesforce",
     "SalesforceAuthenticationFailed",

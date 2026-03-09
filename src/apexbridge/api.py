@@ -11,7 +11,7 @@ from __future__ import annotations
 import re
 from collections.abc import Iterator, Mapping
 from datetime import datetime
-from typing import Any, Final, cast
+from typing import TYPE_CHECKING, Any, Final, cast
 from urllib.parse import quote
 
 import requests
@@ -28,6 +28,9 @@ from apexbridge.exceptions import (
     SalesforceResourceNotFound,
 )
 from apexbridge.login import SalesforceLogin
+
+if TYPE_CHECKING:
+    from apexbridge.bulk2 import SFBulk2Type
 
 __all__ = ["DEFAULT_API_VERSION", "SFType", "Salesforce"]
 
@@ -328,6 +331,13 @@ class Salesforce:
             f"{type(self).__name__}(instance_url={self.instance_url!r}, version={self.version!r})"
         )
 
+    @property
+    def bulk2(self) -> SFBulk2Type:
+        """Access Bulk 2.0 operations via ``sf.bulk2.<SObject>``."""
+        from apexbridge.bulk2 import SFBulk2Type
+
+        return SFBulk2Type(self, "")
+
     def __getattr__(self, name: str) -> SFType:
         if name.startswith("_"):
             raise AttributeError(name)
@@ -467,6 +477,8 @@ class Salesforce:
         params: Mapping[str, str] | None = None,
         json: object | None = None,
         headers: Mapping[str, str] | None = None,
+        data: bytes | None = None,
+        stream: bool = False,
     ) -> requests.Response:
         self._ensure_owned_url(url)
 
@@ -481,6 +493,10 @@ class Salesforce:
             "json": json,
             "headers": merged,
         }
+        if data is not None:
+            kwargs["data"] = data
+        if stream:
+            kwargs["stream"] = True
         verb = method.upper()
 
         if verb in _RETRYABLE_METHODS:

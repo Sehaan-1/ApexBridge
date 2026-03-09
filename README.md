@@ -22,8 +22,8 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 | #1 | Repo & toolchain scaffold, exception hierarchy | merged |
 | #2 | Authentication & session layer | merged |
 | #3 | Core client, SObject CRUD, request hardening | merged |
-| #4 | SOQL/SOSL engine and safe formatting | in review |
-| #5 | Bulk API 2.0 | planned |
+| #4 | SOQL/SOSL engine and safe formatting | merged |
+| #5 | Bulk API 2.0 | in review |
 | #6 | Metadata & org describe | planned |
 | #7 | Incremental local mirror | planned |
 | #8 | CSV dedupe & bulk upsert pipeline | planned |
@@ -110,6 +110,27 @@ records = sf.query_all("SELECT Id FROM Contact")
 wildcards and `{value:literal}` injects a trusted fragment raw. `query_more`
 accepts only same-instance `/services/data/` paths, so a pagination URL cannot
 redirect the session token.
+
+## Bulk 2.0
+
+```python
+# Constant-memory CSV ingest with auto-batching and parallel uploads
+sf.bulk2.Account.insert(
+    records=[{"Name": "Acme"}, {"Name": "Globex"}], batch_size=10000, concurrency=5
+)
+
+# Streaming query results to files (avoids loading all data in memory)
+for result_file in sf.bulk2.Account.download("SELECT Id, Name FROM Account", "/tmp/out"):
+    process(result_file["file"])
+
+# Per-batch fallout preserved row-for-row
+results = sf.bulk2.Account.get_all_ingest_records(job_id)
+```
+
+Every job URL is rebuilt from the authenticated instance URL. CSV is generated
+with the stdlib `csv` module. `tenacity` drives bounded exponential-backoff
+polling; `concurrent.futures` runs batch uploads in parallel. Fallout CSVs
+preserve the original row alongside Salesforce error codes.
 
 ## Development
 
