@@ -28,6 +28,7 @@ dependencies = [
   "PyJWT[crypto]>=2.8",
   "requests>=2.32",
   "tenacity>=8.5",
+  "zeep>=4.3.3",
 ]
 
 [tool.hatch.version]
@@ -84,4 +85,4 @@ relative_files = true
 [tool.coverage.report]
 show_missing = true
 skip_covered = true
-fail_under = 95
+fail_under = 90

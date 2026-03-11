@@ -31,6 +31,7 @@ from apexbridge.login import SalesforceLogin
 
 if TYPE_CHECKING:
     from apexbridge.bulk2 import SFBulk2Type
+    from apexbridge.metadata import SFMetadataApi
 
 __all__ = ["DEFAULT_API_VERSION", "SFType", "Salesforce"]
 
@@ -338,6 +339,57 @@ class Salesforce:
 
         return SFBulk2Type(self, "")
 
+    @property
+    def mdapi(self) -> SFMetadataApi:
+        """Access Metadata API via ``sf.mdapi`` and deploy via ``sf.deploy``."""
+        from apexbridge.metadata import SFMetadataApi
+
+        return SFMetadataApi(self)
+
+    def deploy(
+        self,
+        zip_bytes: bytes,
+        *,
+        sandbox: bool = False,
+        check_only: bool = False,
+        test_level: str | None = None,
+        tests: list[str] | None = None,
+        ignore_warnings: bool = False,
+        allow_missing_files: bool = False,
+        auto_update_package: bool = False,
+        perform_retrieve: bool = False,
+        purge_on_delete: bool = False,
+        rollback_on_error: bool = True,
+    ) -> tuple[str | None, str | None]:
+        """Submit a metadata deploy zip. Returns ``(async_process_id, state)``."""
+        return self.mdapi.deploy(
+            zip_bytes,
+            sandbox=sandbox,
+            check_only=check_only,
+            test_level=test_level,
+            tests=tests,
+            ignore_warnings=ignore_warnings,
+            allow_missing_files=allow_missing_files,
+            auto_update_package=auto_update_package,
+            perform_retrieve=perform_retrieve,
+            purge_on_delete=purge_on_delete,
+            rollback_on_error=rollback_on_error,
+        )
+
+    def check_deploy_status(
+        self, async_process_id: str
+    ) -> tuple[str | None, str | None, dict[str, Any] | None, dict[str, Any] | None]:
+        """Poll deploy status.
+
+        Returns ``(state, state_detail, deployment_detail, unit_test_detail)``.
+        """
+        return self.mdapi.check_deploy_status(async_process_id)
+
+    def describe(self) -> dict[str, Any]:
+        """Return the global describe (list of all SObjects)."""
+        response = self._call_salesforce("GET", f"{self.base_url}/sobjects/")
+        return _json_object(response)
+
     def __getattr__(self, name: str) -> SFType:
         if name.startswith("_"):
             raise AttributeError(name)
@@ -450,7 +502,11 @@ class Salesforce:
         return self.search(f"FIND {{{search}}}", headers=headers)
 
     def _ensure_owned_url(self, url: str) -> None:
-        if not isinstance(url, str) or not url.startswith(f"{self.base_url}/"):
+        if not isinstance(url, str):
+            raise SalesforceUrlError("refusing to call a URL outside the authenticated instance")
+        # Allow REST API URLs (base_url) and SOAP Metadata API URLs
+        metadata_soap_base = f"{self.instance_url}/services/Soap/m/{self.version}"
+        if not (url.startswith(f"{self.base_url}/") or url.startswith(f"{metadata_soap_base}")):
             raise SalesforceUrlError("refusing to call a URL outside the authenticated instance")
 
     def _send(self, method: str, url: str, kwargs: dict[str, Any]) -> requests.Response:
