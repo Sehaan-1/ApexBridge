@@ -12,6 +12,7 @@ EXPECTED_PUBLIC_NAMES = {
     "Bulk2Operation",
     "Bulk2ResultsType",
     "DEFAULT_API_VERSION",
+    "LocalMirror",
     "MetadataType",
     "SFBulk2Type",
     "SFMdapiType",

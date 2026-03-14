@@ -29,6 +29,7 @@ from apexbridge.exceptions import (
 from apexbridge.format import format_external_id, format_soql
 from apexbridge.login import SalesforceLogin
 from apexbridge.metadata import MetadataType, SFMdapiType, SFMetadataApi
+from apexbridge.mirror import LocalMirror
 
 __all__ = [
     "DEFAULT_API_VERSION",
@@ -37,6 +38,7 @@ __all__ = [
     "Bulk2LineEnding",
     "Bulk2Operation",
     "Bulk2ResultsType",
+    "LocalMirror",
     "MetadataType",
     "SFBulk2Type",
     "SFMdapiType",
