@@ -6,12 +6,20 @@ import importlib.resources
 import apexbridge
 
 EXPECTED_PUBLIC_NAMES = {
+    "Application",
+    "ApplicationStage",
     "Bulk2ColumnDelimiter",
     "Bulk2JobState",
     "Bulk2LineEnding",
     "Bulk2Operation",
     "Bulk2ResultsType",
+    "Company",
+    "Contact",
+    "CRMRepository",
     "DEFAULT_API_VERSION",
+    "FollowUp",
+    "Interaction",
+    "InteractionType",
     "LocalMirror",
     "MetadataType",
     "SFBulk2Type",

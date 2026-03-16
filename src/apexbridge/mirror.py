@@ -118,9 +118,10 @@ class LocalMirror:
 
         return total
 
-    def query(self, sql: str) -> pl.DataFrame:
+    def query(self, sql: str, params: list[Any] | None = None) -> pl.DataFrame:
         """Run arbitrary SQL and return Polars DataFrame."""
-        return pl.from_arrow(self.conn.sql(sql).to_arrow_table())  # type: ignore[return-value]
+        relation = self.conn.sql(sql, params=params) if params else self.conn.sql(sql)
+        return pl.from_arrow(relation.to_arrow_table())  # type: ignore[return-value]
 
     def get_table(self, sobject: str) -> pl.DataFrame:
         """Return entire table as Polars DataFrame."""
