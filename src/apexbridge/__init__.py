@@ -16,6 +16,16 @@ from apexbridge.bulk2 import (
     Bulk2ResultsType,
     SFBulk2Type,
 )
+from apexbridge.crm import (
+    Application,
+    ApplicationStage,
+    Company,
+    Contact,
+    CRMRepository,
+    FollowUp,
+    Interaction,
+    InteractionType,
+)
 from apexbridge.exceptions import (
     SalesforceAuthenticationFailed,
     SalesforceError,
@@ -33,11 +43,19 @@ from apexbridge.mirror import LocalMirror
 
 __all__ = [
     "DEFAULT_API_VERSION",
+    "Application",
+    "ApplicationStage",
     "Bulk2ColumnDelimiter",
     "Bulk2JobState",
     "Bulk2LineEnding",
     "Bulk2Operation",
     "Bulk2ResultsType",
+    "CRMRepository",
+    "Company",
+    "Contact",
+    "FollowUp",
+    "Interaction",
+    "InteractionType",
     "LocalMirror",
     "MetadataType",
     "SFBulk2Type",
