@@ -132,6 +132,33 @@ with the stdlib `csv` module. `tenacity` drives bounded exponential-backoff
 polling; `concurrent.futures` runs batch uploads in parallel. Fallout CSVs
 preserve the original row alongside Salesforce error codes.
 
+## Workbench CLI
+
+After `uv sync`, the `apexbridge` console script gives an offline-first CRM
+workbench over the local DuckDB mirror. Only `sync` talks to Salesforce.
+
+```bash
+# Pull SObjects into the mirror (credentials from env)
+export SALESFORCE_USERNAME=me@example.com
+export SALESFORCE_PASSWORD=... SALESFORCE_SECURITY_TOKEN=...
+apexbridge sync Contact Account --db workbench.duckdb
+
+# Offline: contacts, companies, pipeline, follow-ups
+apexbridge contacts add --first Grace --last Hopper --email grace@example.com
+apexbridge contacts search hopper
+apexbridge companies add --name Globex --industry Manufacturing
+apexbridge pipeline add --role "Staff Engineer" --stage applied
+apexbridge pipeline radar
+apexbridge pipeline summary
+
+# Ad-hoc SQL and exports over the mirror
+apexbridge query "SELECT Stage, COUNT(*) FROM Application GROUP BY Stage"
+apexbridge export Contact --output contacts.csv
+```
+
+Every command accepts `--db`; the default is `apexbridge.duckdb` in the current
+directory.
+
 ## Development
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.10+.

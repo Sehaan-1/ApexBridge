@@ -30,9 +30,14 @@ dependencies = [
   "pydantic>=2.7",
   "PyJWT[crypto]>=2.8",
   "requests>=2.32",
+  "rich>=15.0.0",
   "tenacity>=8.5",
+  "typer>=0.29.1",
   "zeep>=4.3.3",
 ]
+
+[project.scripts]
+apexbridge = "apexbridge.cli:main"
 
 [tool.hatch.version]
 path = "src/apexbridge/_version.py"
