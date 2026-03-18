@@ -1,5 +1,10 @@
 from __future__ import annotations
 
+import json
+from collections.abc import Iterator
+from pathlib import Path
+from typing import Any
+
 import polars as pl
 
 from apexbridge import LocalMirror
@@ -22,7 +27,7 @@ def test_local_mirror_query_empty() -> None:
         mirror.ensure_table("Contact", ["Id", "Name"])
         df = mirror.get_table("Contact")
         assert len(df) == 0
-        assert list(df.columns) == ["Id", "Name", "_synced_at"]
+        assert list(df.columns) == ["Id", "Name", "_raw", "_synced_at"]
 
 
 def test_local_mirror_upsert_and_query() -> None:
@@ -125,3 +130,81 @@ def test_local_mirror_polars_integration() -> None:
         assert len(won) == 2
         total = won["Amount"].sum()
         assert total == 35000.0
+
+
+class _FakeBulkType:
+    def __init__(self, pages: list[bytes | str]) -> None:
+        self._pages = pages
+        self.queries: list[str] = []
+
+    def query_all(self, soql: str, *, max_records: int = 50000) -> Iterator[bytes | str]:
+        self.queries.append(soql)
+        return iter(self._pages)
+
+
+class _FakeSObject:
+    def __init__(self, fields: list[str] | None = None) -> None:
+        self._fields = fields or ["Id", "Name"]
+
+    def describe(self) -> dict[str, Any]:
+        return {"fields": [{"name": name} for name in self._fields]}
+
+
+class _FakeBulkNamespace:
+    def __init__(self, pages: list[bytes | str]) -> None:
+        self._bulk = _FakeBulkType(pages)
+
+    def __getattr__(self, name: str) -> _FakeBulkType:
+        return self._bulk
+
+
+class _FakeSF:
+    def __init__(
+        self,
+        pages: list[bytes | str],
+        *,
+        fields: list[str] | None = None,
+        headers: dict[str, str] | None = None,
+    ) -> None:
+        self.bulk2 = _FakeBulkNamespace(pages)
+        self._sobject = _FakeSObject(fields)
+        self.last_headers: dict[str, str] = headers or {}
+
+    def __getattr__(self, name: str) -> _FakeSObject:
+        return self._sobject
+
+
+def test_sync_object_adds_columns_missing_from_existing_table(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        mirror.ensure_table("Contact", ["Id"])
+        sf = _FakeSF([b"Id,Name,NewField\n003A,Ada,brand-new\n"])
+        count = mirror.sync_object(sf, "Contact")  # type: ignore[arg-type]
+        assert count == 1
+        row = mirror.get_table("Contact").row(0, named=True)
+        assert row["Name"] == "Ada"
+        assert row["NewField"] == "brand-new"
+
+
+def test_sync_object_populates_raw_json(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        sf = _FakeSF([b"Id,Name\n003A,Ada\n"])
+        mirror.sync_object(sf, "Contact")  # type: ignore[arg-type]
+        row = mirror.get_table("Contact").row(0, named=True)
+        assert json.loads(row["_raw"]) == {"Id": "003A", "Name": "Ada"}
+
+
+def test_sync_object_with_custom_soql_adds_csv_columns(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        sf = _FakeSF([b"Id,Name\n003A,Ada\n"])
+        count = mirror.sync_object(sf, "Contact", soql="SELECT Id, Name FROM Contact")  # type: ignore[arg-type]
+        assert count == 1
+        row = mirror.get_table("Contact").row(0, named=True)
+        assert row["Name"] == "Ada"
+
+
+def test_ensure_table_migrates_legacy_table_without_raw(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        mirror.conn.execute("CREATE TABLE Contact (Id VARCHAR PRIMARY KEY, Name VARCHAR)")
+        mirror.ensure_table("Contact", ["Id", "Name"])
+        df = mirror.get_table("Contact")
+        assert "_raw" in df.columns
