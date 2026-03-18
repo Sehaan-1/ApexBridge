@@ -6,6 +6,9 @@ into a local DuckDB database. Exposes Polars DataFrames for analytics.
 
 from __future__ import annotations
 
+import io
+import json
+import re
 from pathlib import Path
 from typing import Any
 
@@ -17,14 +20,18 @@ from apexbridge import Salesforce
 __all__ = ["LocalMirror"]
 
 
-_SOBJECT_NAME = r"^[A-Za-z][A-Za-z0-9_]{0,79}$"
+_SOBJECT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
+_COLUMN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
 
 
 def _validate_sobject(name: str) -> None:
-    import re
-
-    if not re.match(_SOBJECT_NAME, name):
+    if not isinstance(name, str) or not _SOBJECT_NAME.fullmatch(name):
         raise ValueError(f"Invalid SObject name: {name!r}")
+
+
+def _validate_column(name: str) -> None:
+    if not isinstance(name, str) or not _COLUMN_NAME.fullmatch(name):
+        raise ValueError(f"Invalid column name: {name!r}")
 
 
 class LocalMirror:
@@ -55,26 +62,73 @@ class LocalMirror:
         """Create table for SObject if not exists. Optionally specify columns."""
         _validate_sobject(sobject)
         if columns is None:
-            # Use a generic schema; will adapt on first sync
             self.conn.execute(
                 f"""
                 CREATE TABLE IF NOT EXISTS {sobject} (
                     Id VARCHAR PRIMARY KEY,
+                    _raw VARCHAR,
                     _synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP
                 )
                 """
             )
         else:
-            cols = ", ".join(f"{c} VARCHAR" for c in columns)
+            cleaned: list[str] = []
+            for col in columns:
+                _validate_column(col)
+                if col not in {"_raw", "_synced_at"} and col not in cleaned:
+                    cleaned.append(col)
+            if "Id" not in cleaned:
+                cleaned.insert(0, "Id")
+            cols = ", ".join(f"{c} VARCHAR" for c in cleaned)
             self.conn.execute(
                 f"""
                 CREATE TABLE IF NOT EXISTS {sobject} (
                     {cols},
+                    _raw VARCHAR,
                     _synced_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
                     PRIMARY KEY (Id)
                 )
                 """
             )
+        self.conn.execute(f"ALTER TABLE {sobject} ADD COLUMN IF NOT EXISTS _raw VARCHAR")
+
+    def _upsert_csv_page(self, sobject: str, page: bytes | str) -> int:
+        """Parse one CSV page and upsert its rows into ``sobject``, handling schema drift."""
+        if not page or (isinstance(page, (str, bytes)) and not page.strip()):
+            return 0
+        source: io.StringIO | bytes = io.StringIO(page) if isinstance(page, str) else page
+        df = pl.read_csv(source, infer_schema=False)
+        if df.is_empty():
+            return 0
+
+        existing_columns = {row[0] for row in self.conn.execute(f"DESCRIBE {sobject}").fetchall()}
+        cols: list[str] = []
+        for col in df.columns:
+            _validate_column(col)
+            if col not in {"_synced_at", "_raw"}:
+                cols.append(col)
+                if col not in existing_columns:
+                    self.conn.execute(
+                        f"ALTER TABLE {sobject} ADD COLUMN IF NOT EXISTS {col} VARCHAR"
+                    )
+                    existing_columns.add(col)
+
+        if not cols:
+            return 0
+
+        placeholders = ", ".join(["?"] * len(cols))
+        rows = [
+            (*(row[c] for c in cols), json.dumps(row, default=str))
+            for row in df.iter_rows(named=True)
+        ]
+        self.conn.executemany(
+            f"""
+            INSERT OR REPLACE INTO {sobject} ({", ".join(cols)}, _raw, _synced_at)
+            VALUES ({placeholders}, ?, CURRENT_TIMESTAMP)
+            """,  # noqa: S608
+            rows,
+        )
+        return len(df)
 
     def sync_object(
         self,
@@ -88,33 +142,21 @@ class LocalMirror:
         Returns number of rows upserted.
         """
         _validate_sobject(sobject)
+        fields: list[str] | None = None
         if soql is None:
-            # Fetch all fields dynamically on first sync
             desc = getattr(sf, sobject).describe()
             fields = [f["name"] for f in desc["fields"]]
+            for field in fields:
+                _validate_column(field)
             soql = f"SELECT {', '.join(fields)} FROM {sobject}"  # noqa: S608
 
-        self.ensure_table(sobject, fields if "fields" in locals() else None)
+        self.ensure_table(sobject, fields)
 
         bulk = getattr(sf.bulk2, sobject)
         total = 0
 
         for page in bulk.query_all(soql, max_records=batch_size):
-            df = pl.read_csv(page)
-            if df.is_empty():
-                continue
-
-            # Upsert via DuckDB (INSERT OR REPLACE on Id)
-            cols = [c for c in df.columns if c != "_synced_at"]
-            placeholders = ", ".join(["?"] * len(cols))
-            self.conn.executemany(
-                f"""
-                INSERT OR REPLACE INTO {sobject} ({", ".join(cols)}, _synced_at)
-                VALUES ({placeholders}, CURRENT_TIMESTAMP)
-                """,  # noqa: S608
-                [tuple(row[c] for c in cols) for row in df.iter_rows(named=True)],
-            )
-            total += len(df)
+            total += self._upsert_csv_page(sobject, page)
 
         return total
 
