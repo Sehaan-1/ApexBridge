@@ -2,10 +2,12 @@ from __future__ import annotations
 
 import json
 from collections.abc import Iterator
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
 import polars as pl
+import pytest
 
 from apexbridge import LocalMirror
 
@@ -143,11 +145,29 @@ class _FakeBulkType:
 
 
 class _FakeSObject:
-    def __init__(self, fields: list[str] | None = None) -> None:
+    def __init__(
+        self,
+        fields: list[str] | None = None,
+        *,
+        updated_payload: dict[str, Any] | None = None,
+        deleted_payload: dict[str, Any] | None = None,
+    ) -> None:
         self._fields = fields or ["Id", "Name"]
+        self._updated_payload = updated_payload or {"ids": []}
+        self._deleted_payload = deleted_payload or {"deletedRecords": []}
+        self.updated_calls: list[tuple[datetime | str, datetime | str]] = []
+        self.deleted_calls: list[tuple[datetime | str, datetime | str]] = []
 
     def describe(self) -> dict[str, Any]:
         return {"fields": [{"name": name} for name in self._fields]}
+
+    def updated(self, start: datetime | str, end: datetime | str) -> dict[str, Any]:
+        self.updated_calls.append((start, end))
+        return self._updated_payload
+
+    def deleted(self, start: datetime | str, end: datetime | str) -> dict[str, Any]:
+        self.deleted_calls.append((start, end))
+        return self._deleted_payload
 
 
 class _FakeBulkNamespace:
@@ -165,9 +185,15 @@ class _FakeSF:
         *,
         fields: list[str] | None = None,
         headers: dict[str, str] | None = None,
+        updated_payload: dict[str, Any] | None = None,
+        deleted_payload: dict[str, Any] | None = None,
     ) -> None:
         self.bulk2 = _FakeBulkNamespace(pages)
-        self._sobject = _FakeSObject(fields)
+        self._sobject = _FakeSObject(
+            fields,
+            updated_payload=updated_payload,
+            deleted_payload=deleted_payload,
+        )
         self.last_headers: dict[str, str] = headers or {}
 
     def __getattr__(self, name: str) -> _FakeSObject:
@@ -208,3 +234,76 @@ def test_ensure_table_migrates_legacy_table_without_raw(tmp_path: Path) -> None:
         mirror.ensure_table("Contact", ["Id", "Name"])
         df = mirror.get_table("Contact")
         assert "_raw" in df.columns
+
+
+def test_incremental_sync_without_watermark_does_full_sync(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        assert mirror.sync_state("Contact") is None
+        sf = _FakeSF([b"Id,Name\n003A,Ada\n"])
+        count = mirror.sync_object(sf, "Contact", incremental=True)  # type: ignore[arg-type]
+        assert count == 1
+        assert len(sf.bulk2.Contact.queries) == 1
+        assert "WHERE Id IN" not in sf.bulk2.Contact.queries[0]
+        state = mirror.sync_state("Contact")
+        assert state is not None
+        assert state["rows_synced"] == 1
+        assert isinstance(state["watermark"], datetime)
+
+
+def test_incremental_sync_queries_only_changed_ids(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        initial = _FakeSF([b"Id,Name\n003A,Ada\n003B,Grace\n"])
+        mirror.sync_object(initial, "Contact", incremental=True)  # type: ignore[arg-type]
+
+        delta = _FakeSF(
+            [b"Id,Name\n003A,Ada Updated\n"],
+            updated_payload={
+                "ids": ["003A"],
+                "latestDateCovered": "2026-11-28T12:00:00.000+0000",
+            },
+        )
+        count = mirror.sync_object(delta, "Contact", incremental=True)  # type: ignore[arg-type]
+        assert count == 1
+        assert "WHERE Id IN ('003A')" in delta.bulk2.Contact.queries[0]
+        start_passed, _ = delta._sobject.updated_calls[0]
+        assert isinstance(start_passed, datetime)
+        # Overlap window subtracts 2 minutes from the stored watermark
+        prev_state = mirror.sync_state("Contact")
+        assert prev_state is not None
+        assert prev_state["watermark"] - datetime(2026, 11, 28, 12, 0, tzinfo=timezone.utc).replace(
+            tzinfo=None
+        ) == timedelta(0)
+
+        df = mirror.get_table("Contact").sort("Id")
+        assert df["Name"].to_list() == ["Ada Updated", "Grace"]
+
+
+def test_incremental_sync_deletes_locally_removed_records(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        initial = _FakeSF([b"Id,Name\n003A,Ada\n003B,Grace\n"])
+        mirror.sync_object(initial, "Contact", incremental=True)  # type: ignore[arg-type]
+
+        delta = _FakeSF(
+            [],
+            updated_payload={"ids": []},
+            deleted_payload={"deleted": [{"id": "003B"}]},
+        )
+        count = mirror.sync_object(delta, "Contact", incremental=True)  # type: ignore[arg-type]
+        assert count == 0
+        assert delta.bulk2.Contact.queries == []
+        df = mirror.get_table("Contact")
+        assert df["Id"].to_list() == ["003A"]
+        assert "Contact" in mirror.list_tables()
+        assert "_sync_state" not in mirror.list_tables()
+
+
+def test_incremental_sync_rejects_custom_soql(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        sf = _FakeSF([])
+        with pytest.raises(ValueError, match="incremental"):
+            mirror.sync_object(
+                sf,  # type: ignore[arg-type]
+                "Contact",
+                soql="SELECT Id FROM Contact",
+                incremental=True,
+            )
