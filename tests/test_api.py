@@ -586,3 +586,16 @@ def test_validate_instance_path_rejects_untrusted_paths(path: str) -> None:
 def test_validate_instance_path_rejects_non_strings() -> None:
     with pytest.raises(SalesforceUrlError, match="non-empty string"):
         validate_instance_path(cast("Any", 123))
+
+
+@responses.activate
+def test_call_salesforce_exposes_limit_header() -> None:
+    sf = _client()
+    assert sf.last_headers == {}
+    responses.get(
+        f"{BASE}/sobjects/",
+        json={"sobjects": []},
+        headers={"Sforce-Limit-Info": "api-usage=100/15000"},
+    )
+    sf.describe()
+    assert sf.last_headers.get("Sforce-Limit-Info") == "api-usage=100/15000"

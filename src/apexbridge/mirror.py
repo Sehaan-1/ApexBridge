@@ -9,6 +9,7 @@ from __future__ import annotations
 import io
 import json
 import re
+from collections.abc import Mapping
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
@@ -24,6 +25,7 @@ __all__ = ["LocalMirror"]
 
 _SOBJECT_NAME = re.compile(r"^[A-Za-z][A-Za-z0-9_]{0,79}$")
 _COLUMN_NAME = re.compile(r"^[A-Za-z_][A-Za-z0-9_]{0,127}$")
+_LIMIT_USAGE_RE = re.compile(r"(?:^|[,\s])api-usage=(\d+)/(\d+)")
 _OVERLAP = timedelta(minutes=2)
 _DELETE_CHUNK_SIZE = 500
 _ID_QUERY_CHUNK_SIZE = 1000
@@ -63,6 +65,26 @@ def _to_utc_naive(value: datetime) -> datetime:
     if value.tzinfo is None:
         return value
     return value.astimezone(timezone.utc).replace(tzinfo=None)
+
+
+def _parse_limit_header(value: str) -> int | None:
+    """Parse ``Sforce-Limit-Info`` (``api-usage=<used>/<total>``) into remaining calls."""
+    if not value:
+        return None
+    match = _LIMIT_USAGE_RE.search(value)
+    if match is None:
+        return None
+    used = int(match.group(1))
+    total = int(match.group(2))
+    return total - used
+
+
+def _format_ts(value: Any) -> str | None:
+    if value is None:
+        return None
+    if isinstance(value, datetime):
+        return value.isoformat()
+    return str(value)
 
 
 class LocalMirror:
@@ -160,6 +182,37 @@ class LocalMirror:
             rows,
         )
         return len(df)
+
+    def _ensure_api_usage(self) -> None:
+        self.conn.execute(
+            """
+            CREATE TABLE IF NOT EXISTS _api_usage (
+                recorded_at TIMESTAMP,
+                sobject VARCHAR,
+                remaining BIGINT
+            )
+            """
+        )
+
+    def record_api_usage(self, remaining: int | None, sobject: str = "") -> None:
+        """Record remaining daily API calls observed from ``Sforce-Limit-Info``."""
+        if sobject:
+            _validate_sobject(sobject)
+        self._ensure_api_usage()
+        if remaining is None:
+            return
+        self.conn.execute(
+            """
+            INSERT INTO _api_usage (recorded_at, sobject, remaining)
+            VALUES (?, ?, ?)
+            """,
+            [_to_utc_naive(datetime.now(timezone.utc)), sobject, remaining],
+        )
+
+    def _record_limit_from_client(self, sf: Salesforce, sobject: str) -> None:
+        headers = getattr(sf, "last_headers", {})
+        limit_header = headers.get("Sforce-Limit-Info", "") if isinstance(headers, Mapping) else ""
+        self.record_api_usage(_parse_limit_header(limit_header), sobject)
 
     def _ensure_sync_state(self) -> None:
         self.conn.execute(
@@ -274,6 +327,10 @@ class LocalMirror:
                 )
                 for page in bulk.query_all(chunk_soql, max_records=batch_size):
                     total += self._upsert_csv_page(sobject, page)
+                    self._record_limit_from_client(sf, sobject)
+
+            if not ids:
+                self._record_limit_from_client(sf, sobject)
 
             new_watermark = _parse_sf_timestamp(updated.get("latestDateCovered")) or end
             self._write_sync_state(sobject, new_watermark, end, total)
@@ -288,6 +345,7 @@ class LocalMirror:
         total = 0
         for page in bulk.query_all(soql, max_records=batch_size):
             total += self._upsert_csv_page(sobject, page)
+            self._record_limit_from_client(sf, sobject)
 
         if not custom_soql:
             self._write_sync_state(sobject, end, end, total)
@@ -314,3 +372,46 @@ class LocalMirror:
         _validate_sobject(sobject)
         rows = self.conn.execute(f"SELECT MAX(_synced_at) FROM {sobject}").fetchall()  # noqa: S608
         return rows[0][0] if rows and rows[0][0] else None
+
+    def status(self) -> dict[str, Any]:
+        """Return mirrored table row counts/watermarks and latest API limit info."""
+        self._ensure_sync_state()
+        self._ensure_api_usage()
+
+        watermarks = {
+            row[0]: _format_ts(row[1])
+            for row in self.conn.execute("SELECT sobject, watermark FROM _sync_state").fetchall()
+        }
+
+        tables: dict[str, dict[str, Any]] = {}
+        for table in self.list_tables():
+            _validate_sobject(table)
+            col_names = {row[0] for row in self.conn.execute(f"DESCRIBE {table}").fetchall()}
+            if "_synced_at" in col_names:
+                counts = self.conn.execute(
+                    f"SELECT COUNT(*), MAX(_synced_at) FROM {table}"  # noqa: S608
+                ).fetchall()
+                row_count = int(counts[0][0]) if counts else 0
+                last_synced = _format_ts(counts[0][1]) if counts else None
+            else:
+                counts = self.conn.execute(f"SELECT COUNT(*) FROM {table}").fetchall()  # noqa: S608
+                row_count = int(counts[0][0]) if counts else 0
+                last_synced = None
+            tables[table] = {
+                "rows": row_count,
+                "last_synced": last_synced,
+                "watermark": watermarks.get(table),
+            }
+
+        api_rows = self.conn.execute(
+            "SELECT remaining, recorded_at FROM _api_usage ORDER BY recorded_at DESC LIMIT 1"
+        ).fetchall()
+        if api_rows:
+            api_info: dict[str, Any] = {
+                "remaining": int(api_rows[0][0]) if api_rows[0][0] is not None else None,
+                "recorded_at": _format_ts(api_rows[0][1]),
+            }
+        else:
+            api_info = {"remaining": None, "recorded_at": None}
+
+        return {"tables": tables, "api": api_info}

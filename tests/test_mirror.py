@@ -307,3 +307,28 @@ def test_incremental_sync_rejects_custom_soql(tmp_path: Path) -> None:
                 soql="SELECT Id FROM Contact",
                 incremental=True,
             )
+
+
+def test_status_reports_remaining_api_calls(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        mirror.record_api_usage(14900, "Contact")
+        status = mirror.status()
+        assert status["api"]["remaining"] == 14900
+        assert status["api"]["recorded_at"] is not None
+
+
+def test_status_lists_tables_with_row_counts_and_sync_records_limit_header(
+    tmp_path: Path,
+) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        sf = _FakeSF(
+            [b"Id,Name\n003A,Ada\n003B,Grace\n"],
+            headers={"Sforce-Limit-Info": "api-usage=250/15000"},
+        )
+        mirror.sync_object(sf, "Contact")  # type: ignore[arg-type]
+        status = mirror.status()
+        assert status["tables"]["Contact"]["rows"] == 2
+        assert status["tables"]["Contact"]["last_synced"] is not None
+        assert status["tables"]["Contact"]["watermark"] is not None
+        assert status["api"]["remaining"] == 14750
+        assert "_api_usage" not in mirror.list_tables()

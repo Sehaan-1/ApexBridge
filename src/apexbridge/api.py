@@ -307,6 +307,7 @@ class Salesforce:
                 raise ValueError("Authorization header is managed by Salesforce")
             merged[key] = value
         self.headers = merged
+        self.last_headers: Mapping[str, str] = {}
 
     @classmethod
     def from_login(
@@ -584,6 +585,7 @@ class Salesforce:
             )
         if response.status_code >= 400:
             self._raise_for_status(response, url)
+        self.last_headers = dict(response.headers)
         return response
 
     @staticmethod
