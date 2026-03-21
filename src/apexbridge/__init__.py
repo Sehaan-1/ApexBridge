@@ -37,7 +37,7 @@ from apexbridge.exceptions import (
     SalesforceResourceNotFound,
 )
 from apexbridge.format import format_external_id, format_soql
-from apexbridge.ingest import ContactRow, Plan, PlanAction, PlanRow, plan_upsert
+from apexbridge.ingest import ContactRow, Plan, PlanAction, PlanRow, apply_plan, plan_upsert
 from apexbridge.login import SalesforceLogin
 from apexbridge.metadata import MetadataType, SFMdapiType, SFMetadataApi
 from apexbridge.mirror import LocalMirror
@@ -78,6 +78,7 @@ __all__ = [
     "SalesforceRefusedRequest",
     "SalesforceResourceNotFound",
     "__version__",
+    "apply_plan",
     "format_external_id",
     "format_soql",
     "plan_upsert",
