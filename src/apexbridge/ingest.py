@@ -3,20 +3,26 @@
 from __future__ import annotations
 
 import csv
+import json
 from dataclasses import dataclass
 from enum import Enum
 from pathlib import Path
+from typing import TYPE_CHECKING, Any
 
 from pydantic import BaseModel, field_validator
 from rapidfuzz import fuzz
 
 from apexbridge.crm import Contact, CRMRepository
 
+if TYPE_CHECKING:
+    from apexbridge.api import Salesforce
+
 __all__ = [
     "ContactRow",
     "Plan",
     "PlanAction",
     "PlanRow",
+    "apply_plan",
     "plan_upsert",
 ]
 
@@ -30,6 +36,14 @@ _HEADER_ALIASES: dict[str, str] = {
     "title": "title",
     "accountname": "account_name",
     "account_name": "account_name",
+}
+
+_SF_CONTACT_FIELDS: dict[str, str] = {
+    "first_name": "FirstName",
+    "last_name": "LastName",
+    "email": "Email",
+    "phone": "Phone",
+    "title": "Title",
 }
 
 
@@ -197,3 +211,126 @@ def plan_upsert(
                 planned.append(PlanRow(PlanAction.CREATE, row, None, "no match"))
 
     return Plan(rows=planned)
+
+
+def _row_to_sf_dict(row: ContactRow) -> dict[str, str]:
+    payload: dict[str, str] = {}
+    for field_name, sf_name in _SF_CONTACT_FIELDS.items():
+        value = getattr(row, field_name)
+        if value:
+            payload[sf_name] = value
+    return payload
+
+
+def _format_fallout_row(record: dict[str, str], *, default_code: str) -> dict[str, str]:
+    raw_error = record.get("sf__Error") or record.get("error") or record.get("Error") or ""
+    if ":" in raw_error:
+        code, _, message = raw_error.partition(":")
+        error_code = code.strip() or default_code
+        error_message = message.strip() or raw_error.strip()
+    elif raw_error:
+        error_code = raw_error.strip()
+        error_message = raw_error.strip()
+    else:
+        error_code = default_code
+        error_message = default_code
+
+    original = {
+        k: v for k, v in record.items() if not k.startswith("sf__") and k not in {"error", "Error"}
+    }
+    return {
+        "original_row": json.dumps(original, sort_keys=True),
+        "error_code": error_code,
+        "error_message": error_message,
+    }
+
+
+def _execute_bulk_op(
+    bulk: Any,
+    operation: str,
+    records: list[dict[str, str]],
+) -> tuple[int, int, list[dict[str, str]]]:
+    if not records:
+        return 0, 0, []
+
+    results = (
+        bulk.insert(records=records) if operation == "insert" else bulk.update(records=records)
+    )
+    by_job: dict[str, dict[str, Any]] = {}
+    for res in results:
+        job_id = str(res.get("job_id") or "")
+        if job_id and job_id not in by_job:
+            by_job[job_id] = dict(res)
+
+    succeeded = 0
+    failed_count = 0
+    fallout_rows: list[dict[str, str]] = []
+    saw_ingest_rows = False
+
+    for job_id in by_job:
+        ingest_records = bulk.get_all_ingest_records(job_id)
+        succ = ingest_records.get("successfulRecords") or []
+        fail = ingest_records.get("failedRecords") or []
+        unproc = ingest_records.get("unprocessedRecords") or []
+        if succ or fail or unproc:
+            saw_ingest_rows = True
+        succeeded += len(succ)
+        failed_count += len(fail) + len(unproc)
+        for rec in fail:
+            fallout_rows.append(_format_fallout_row(rec, default_code="FAILED"))
+        for rec in unproc:
+            fallout_rows.append(_format_fallout_row(rec, default_code="UNPROCESSED"))
+
+    if not saw_ingest_rows:
+        processed = sum(int(res.get("numberRecordsProcessed") or 0) for res in by_job.values())
+        failed_count = sum(int(res.get("numberRecordsFailed") or 0) for res in by_job.values())
+        succeeded = max(0, processed - failed_count)
+
+    return succeeded, failed_count, fallout_rows
+
+
+def apply_plan(
+    plan: Plan,
+    sf: Salesforce,
+    sobject: str = "Contact",
+    *,
+    fallout_path: str | Path | None = None,
+) -> dict[str, int]:
+    """Execute a dry-run Plan against Salesforce via Bulk 2.0.
+
+    Raises ``ValueError`` if any row in the plan requires review or if an
+    update row has no ``match_id``.
+    """
+    review_rows = sum(1 for item in plan.rows if item.action is PlanAction.REVIEW)
+    if review_rows:
+        raise ValueError(
+            f"Plan contains {review_rows} row(s) requiring review; resolve before applying."
+        )
+
+    insert_records: list[dict[str, str]] = []
+    update_records: list[dict[str, str]] = []
+
+    for item in plan.rows:
+        if item.action is PlanAction.CREATE:
+            insert_records.append(_row_to_sf_dict(item.row))
+        elif item.action is PlanAction.UPDATE:
+            if not item.match_id:
+                raise ValueError("UPDATE row is missing match_id.")
+            update_records.append({"Id": item.match_id, **_row_to_sf_dict(item.row)})
+
+    bulk = getattr(sf.bulk2, sobject)
+    created, ins_failed, ins_fallout = _execute_bulk_op(bulk, "insert", insert_records)
+    updated, upd_failed, upd_fallout = _execute_bulk_op(bulk, "update", update_records)
+    all_fallout = ins_fallout + upd_fallout
+
+    if fallout_path is not None:
+        out_path = Path(fallout_path)
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        with out_path.open("w", newline="", encoding="utf-8") as handle:
+            writer = csv.DictWriter(
+                handle, fieldnames=["original_row", "error_code", "error_message"]
+            )
+            writer.writeheader()
+            writer.writerows(all_fallout)
+
+    return {"created": created, "updated": updated, "failed": ins_failed + upd_failed}
