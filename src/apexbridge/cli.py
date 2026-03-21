@@ -27,6 +27,7 @@ from apexbridge.crm import (
     Interaction,
     InteractionType,
 )
+from apexbridge.ingest import Plan, apply_plan, plan_upsert
 from apexbridge.login import SalesforceLogin
 from apexbridge.mirror import LocalMirror
 
@@ -42,9 +43,11 @@ app = typer.Typer(
 contacts_app = typer.Typer(help="Manage contacts.", no_args_is_help=True)
 companies_app = typer.Typer(help="Manage companies.", no_args_is_help=True)
 pipeline_app = typer.Typer(help="Track applications and follow-ups.", no_args_is_help=True)
+ingest_app = typer.Typer(help="Import CSV contacts.", no_args_is_help=True)
 app.add_typer(contacts_app, name="contacts")
 app.add_typer(companies_app, name="companies")
 app.add_typer(pipeline_app, name="pipeline")
+app.add_typer(ingest_app, name="ingest")
 
 console = Console()
 
@@ -69,6 +72,29 @@ def _render(df: pl.DataFrame, title: str) -> None:
 def _fail(message: str, code: int = 1) -> typer.Exit:
     console.print(f"[red]{message}[/red]")
     return typer.Exit(code)
+
+
+def _connect_salesforce(
+    username: str | None,
+    password: str | None,
+    security_token: str | None,
+    domain: str | None,
+    sandbox: bool,
+) -> Salesforce:
+    if not username or not password:
+        raise _fail(
+            "Missing credentials: set SALESFORCE_USERNAME and SALESFORCE_PASSWORD "
+            "(and optionally SALESFORCE_SECURITY_TOKEN).",
+            code=2,
+        )
+    login = SalesforceLogin(
+        username=username,
+        password=password,
+        security_token=security_token,
+        domain=domain,
+        sandbox=sandbox,
+    )
+    return Salesforce(login=login)
 
 
 @app.command()
@@ -114,21 +140,7 @@ def sync(
     targets = objects or ["Contact", "Account"]
     if soql is not None and len(targets) != 1:
         raise _fail("--soql requires exactly one SObject argument.", code=2)
-    if not username or not password:
-        raise _fail(
-            "Missing credentials: set SALESFORCE_USERNAME and SALESFORCE_PASSWORD "
-            "(and optionally SALESFORCE_SECURITY_TOKEN).",
-            code=2,
-        )
-
-    login = SalesforceLogin(
-        username=username,
-        password=password,
-        security_token=security_token,
-        domain=domain,
-        sandbox=sandbox,
-    )
-    sf = Salesforce(login=login)
+    sf = _connect_salesforce(username, password, security_token, domain, sandbox)
 
     with _open_mirror(db) as mirror:
         for sobject in targets:
@@ -410,6 +422,69 @@ def pipeline_radar(
         console.print("[green]No pending follow-ups.[/green]")
         return
     _render(df, "follow-up radar")
+
+
+# --------------------------------------------------------------------------
+# ingest
+# --------------------------------------------------------------------------
+
+
+def _plan_csv(csv_path: Path, db: Path, threshold: int) -> Plan:
+    if not csv_path.is_file():
+        raise _fail(f"CSV file not found: {csv_path}", code=2)
+    with _open_mirror(db) as mirror:
+        return plan_upsert(csv_path, CRMRepository(mirror), threshold=threshold)
+
+
+def _render_plan(plan: Plan) -> None:
+    counts = plan.counts()
+    df = pl.DataFrame({"Action": list(counts), "Count": list(counts.values())})
+    _render(df, "ingest plan")
+
+
+@ingest_app.command("plan")
+def ingest_plan(
+    csv_path: Annotated[Path, typer.Argument(help="CSV file of contacts.")],
+    threshold: Annotated[int, typer.Option("--threshold", min=0, max=100)] = 85,
+    db: Annotated[Path, typer.Option("--db", help="DuckDB database path.")] = DEFAULT_DB,
+) -> None:
+    """Preview creates, updates, skips, and review rows for a contact CSV."""
+    plan = _plan_csv(csv_path, db, threshold)
+    _render_plan(plan)
+
+
+@ingest_app.command("apply")
+def ingest_apply(
+    csv_path: Annotated[Path, typer.Argument(help="CSV file of contacts.")],
+    apply: Annotated[bool, typer.Option("--apply", help="Write changes to Salesforce.")] = False,
+    threshold: Annotated[int, typer.Option("--threshold", min=0, max=100)] = 85,
+    fallout: Annotated[
+        Path | None, typer.Option("--fallout", help="Write failed rows to CSV.")
+    ] = None,
+    db: Annotated[Path, typer.Option("--db", help="DuckDB database path.")] = DEFAULT_DB,
+    username: Annotated[str | None, typer.Option(envvar="SALESFORCE_USERNAME")] = None,
+    password: Annotated[str | None, typer.Option(envvar="SALESFORCE_PASSWORD")] = None,
+    security_token: Annotated[
+        str | None, typer.Option("--token", envvar="SALESFORCE_SECURITY_TOKEN")
+    ] = None,
+    domain: Annotated[str | None, typer.Option(envvar="SALESFORCE_DOMAIN")] = None,
+    sandbox: Annotated[bool, typer.Option("--sandbox", help="Use test.salesforce.com.")] = False,
+) -> None:
+    """Apply a contact CSV plan to Salesforce (dry-run unless --apply is passed)."""
+    plan = _plan_csv(csv_path, db, threshold)
+    _render_plan(plan)
+    if not apply:
+        console.print("[yellow]Dry run — pass --apply to write to Salesforce.[/yellow]")
+        return
+    sf = _connect_salesforce(username, password, security_token, domain, sandbox)
+    try:
+        result = apply_plan(plan, sf, fallout_path=fallout)
+    except ValueError as exc:
+        raise _fail(str(exc), code=1) from exc
+    console.print(
+        f"[green]Applied: {result['created']} created, "
+        f"{result['updated']} updated, {result['failed']} failed[/green]"
+    )
 
 
 def main(argv: list[str] | None = None) -> Any:

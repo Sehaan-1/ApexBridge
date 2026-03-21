@@ -270,3 +270,113 @@ def test_sync_rejects_soql_with_multiple_objects(db: Path) -> None:
     )
     assert result.exit_code == 2
     assert "exactly one SObject" in result.stdout
+
+
+def test_ingest_plan_prints_counts(db: Path, tmp_path: Path) -> None:
+    _seed(db)
+    csv_path = tmp_path / "contacts.csv"
+    csv_path.write_text(
+        "first_name,last_name,email\nAlice,Ng,alice@example.com\nAlan,Turing,alan@example.com\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["ingest", "plan", str(csv_path), "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "create" in result.stdout
+    assert "update" in result.stdout
+
+
+def test_ingest_apply_without_flag_is_dry_run(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import apexbridge.cli as cli_mod
+
+    csv_path = tmp_path / "contacts.csv"
+    csv_path.write_text("first_name,last_name,email\nAlan,Turing,alan@x.com\n", encoding="utf-8")
+
+    def _fail_if_called(*args: object, **kwargs: object) -> dict[str, int]:
+        raise AssertionError("apply_plan must not be called during dry run")
+
+    monkeypatch.setattr(cli_mod, "apply_plan", _fail_if_called, raising=False)
+    result = runner.invoke(app, ["ingest", "apply", str(csv_path), "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "dry run" in result.stdout.lower()
+
+
+def test_ingest_apply_requires_credentials(db: Path, tmp_path: Path) -> None:
+    csv_path = tmp_path / "contacts.csv"
+    csv_path.write_text("first_name,last_name,email\nAlan,Turing,alan@x.com\n", encoding="utf-8")
+    result = runner.invoke(app, ["ingest", "apply", str(csv_path), "--apply", "--db", str(db)])
+    assert result.exit_code == 2
+    assert "Missing credentials" in result.stdout
+
+
+def test_ingest_apply_executes_with_flag_and_credentials(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import apexbridge.cli as cli_mod
+
+    csv_path = tmp_path / "contacts.csv"
+    csv_path.write_text("first_name,last_name,email\nAlan,Turing,alan@x.com\n", encoding="utf-8")
+    fallout = tmp_path / "fallout.csv"
+    called: list[tuple[object, object, str, Path | None]] = []
+
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
+    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: object())
+
+    def _fake_apply(
+        plan: object, sf: object, sobject: str = "Contact", *, fallout_path: Path | None = None
+    ) -> dict[str, int]:
+        called.append((plan, sf, sobject, fallout_path))
+        return {"created": 1, "updated": 0, "failed": 0}
+
+    monkeypatch.setattr(cli_mod, "apply_plan", _fake_apply, raising=False)
+    monkeypatch.setenv("SALESFORCE_USERNAME", "u@example.com")
+    monkeypatch.setenv("SALESFORCE_PASSWORD", "secret")
+
+    result = runner.invoke(
+        app,
+        [
+            "ingest",
+            "apply",
+            str(csv_path),
+            "--apply",
+            "--fallout",
+            str(fallout),
+            "--db",
+            str(db),
+        ],
+    )
+    assert result.exit_code == 0, result.stdout
+    assert len(called) == 1
+    assert called[0][3] == fallout
+    assert "1 created" in result.stdout
+
+
+def test_ingest_apply_rejects_review_rows_on_apply(
+    db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    import apexbridge.cli as cli_mod
+
+    _seed(db)
+    csv_path = tmp_path / "contacts.csv"
+    csv_path.write_text("first_name,last_name\nAlice,Ngg\n", encoding="utf-8")
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
+    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: object())
+    monkeypatch.setenv("SALESFORCE_USERNAME", "u@example.com")
+    monkeypatch.setenv("SALESFORCE_PASSWORD", "secret")
+
+    result = runner.invoke(
+        app,
+        ["ingest", "apply", str(csv_path), "--apply", "--threshold", "70", "--db", str(db)],
+    )
+    assert result.exit_code == 1
+    assert "review" in result.stdout.lower()
+
+
+def test_ingest_plan_missing_csv_exits_nonzero(db: Path, tmp_path: Path) -> None:
+    result = runner.invoke(
+        app,
+        ["ingest", "plan", str(tmp_path / "missing.csv"), "--db", str(db)],
+    )
+    assert result.exit_code == 2
+    assert "CSV file not found" in result.stdout
