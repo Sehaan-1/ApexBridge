@@ -37,6 +37,7 @@ from apexbridge.exceptions import (
     SalesforceResourceNotFound,
 )
 from apexbridge.format import format_external_id, format_soql
+from apexbridge.ingest import ContactRow, Plan, PlanAction, PlanRow, plan_upsert
 from apexbridge.login import SalesforceLogin
 from apexbridge.metadata import MetadataType, SFMdapiType, SFMetadataApi
 from apexbridge.mirror import LocalMirror
@@ -53,11 +54,15 @@ __all__ = [
     "CRMRepository",
     "Company",
     "Contact",
+    "ContactRow",
     "FollowUp",
     "Interaction",
     "InteractionType",
     "LocalMirror",
     "MetadataType",
+    "Plan",
+    "PlanAction",
+    "PlanRow",
     "SFBulk2Type",
     "SFMdapiType",
     "SFMetadataApi",
@@ -75,4 +80,5 @@ __all__ = [
     "__version__",
     "format_external_id",
     "format_soql",
+    "plan_upsert",
 ]
