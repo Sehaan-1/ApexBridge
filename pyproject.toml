@@ -29,6 +29,7 @@ dependencies = [
   "pyarrow>=25.0.1",
   "pydantic>=2.7",
   "PyJWT[crypto]>=2.8",
+  "rapidfuzz>=3.6",
   "requests>=2.32",
   "rich>=15.0.0",
   "tenacity>=8.5",

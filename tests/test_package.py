@@ -15,6 +15,7 @@ EXPECTED_PUBLIC_NAMES = {
     "Bulk2ResultsType",
     "Company",
     "Contact",
+    "ContactRow",
     "CRMRepository",
     "DEFAULT_API_VERSION",
     "FollowUp",
@@ -22,6 +23,9 @@ EXPECTED_PUBLIC_NAMES = {
     "InteractionType",
     "LocalMirror",
     "MetadataType",
+    "Plan",
+    "PlanAction",
+    "PlanRow",
     "SFBulk2Type",
     "SFMdapiType",
     "SFMetadataApi",
@@ -39,6 +43,7 @@ EXPECTED_PUBLIC_NAMES = {
     "__version__",
     "format_external_id",
     "format_soql",
+    "plan_upsert",
 }
 
 
