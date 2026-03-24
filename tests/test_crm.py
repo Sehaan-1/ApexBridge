@@ -4,6 +4,8 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta
 
+import pytest
+
 from apexbridge import (
     Application,
     ApplicationStage,
@@ -414,3 +416,46 @@ def test_crm_repository_pagination() -> None:
         ids1 = {c.id for c in page1}
         ids2 = {c.id for c in page2}
         assert ids1.isdisjoint(ids2)
+
+
+def test_list_stale_contacts_excludes_recently_touched() -> None:
+    with LocalMirror(":memory:") as mirror:
+        repo = CRMRepository(mirror)
+        now = datetime.now()
+
+        fresh = repo.create_contact(Contact(first_name="A", last_name="Fresh"))
+        repo.create_interaction(
+            Interaction(contact_id=fresh.id, type=InteractionType.EMAIL, occurred_at=now)
+        )
+
+        old_touch = repo.create_contact(
+            Contact(
+                first_name="B",
+                last_name="OldTouch",
+                created_at=now - timedelta(days=60),
+            )
+        )
+        repo.create_interaction(
+            Interaction(
+                contact_id=old_touch.id,
+                type=InteractionType.CALL,
+                occurred_at=now - timedelta(days=45),
+            )
+        )
+
+        never_touched = repo.create_contact(
+            Contact(
+                first_name="C",
+                last_name="Quiet",
+                created_at=now - timedelta(days=10),
+            )
+        )
+
+        stale = repo.list_stale_contacts(days=30)
+        assert [c.id for c in stale] == [old_touch.id, never_touched.id]
+
+        limited = repo.list_stale_contacts(days=30, limit=1)
+        assert [c.id for c in limited] == [old_touch.id]
+
+        with pytest.raises(ValueError, match="non-negative"):
+            repo.list_stale_contacts(days=-1)

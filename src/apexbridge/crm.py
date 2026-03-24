@@ -428,6 +428,22 @@ class CRMRepository:
         df = self.mirror.query(sql, [param, param, param, param, limit])
         return [Contact.from_row(row) for row in df.iter_rows(named=True)]
 
+    def list_stale_contacts(self, days: int = 30, *, limit: int = 50) -> list[Contact]:
+        """Return contacts with no interaction within the last ``days`` days, oldest first."""
+        if days < 0:
+            raise ValueError("days must be non-negative")
+        sql = """
+            SELECT c.* FROM Contact c
+            LEFT JOIN Interaction i
+                ON i.ContactId = c.Id
+                AND TRY_CAST(i.OccurredAt AS TIMESTAMP) >= LOCALTIMESTAMP - (? * INTERVAL 1 DAY)
+            WHERE i.Id IS NULL
+            ORDER BY TRY_CAST(c.CreatedAt AS TIMESTAMP) ASC NULLS LAST, c.Id ASC
+            LIMIT ?
+        """
+        df = self.mirror.query(sql, [days, limit])
+        return [Contact.from_row(row) for row in df.iter_rows(named=True)]
+
     # Company CRUD
     def create_company(self, company: Company) -> Company:
         row = company.to_row()
