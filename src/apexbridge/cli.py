@@ -175,6 +175,32 @@ def export(
     console.print(f"[green]Exported {df.height} rows to {output}[/green]")
 
 
+@app.command()
+def stale(
+    days: Annotated[int, typer.Option("--days", min=0, help="Lookback window in days.")] = 30,
+    limit: Annotated[int, typer.Option("--limit", min=1, help="Max contacts to show.")] = 50,
+    db: Annotated[Path, typer.Option("--db", help="DuckDB database path.")] = DEFAULT_DB,
+) -> None:
+    """List contacts with no interaction in the last N days."""
+    with _open_mirror(db) as mirror:
+        repo = CRMRepository(mirror)
+        rows = repo.list_stale_contacts(days=days, limit=limit)
+        last_interactions: list[str] = []
+        for contact in rows:
+            recent = repo.get_interactions_for_contact(contact.id, limit=1)
+            last_interactions.append(recent[0].occurred_at.isoformat() if recent else "")
+    df = pl.DataFrame(
+        {
+            "Id": [c.id for c in rows],
+            "Name": [c.full_name for c in rows],
+            "Email": [c.email for c in rows],
+            "Title": [c.title for c in rows],
+            "LastInteraction": last_interactions,
+        }
+    )
+    _render(df, f"stale contacts (>{days}d)")
+
+
 # --------------------------------------------------------------------------
 # contacts
 # --------------------------------------------------------------------------

@@ -15,6 +15,8 @@ from apexbridge import (
     Contact,
     CRMRepository,
     FollowUp,
+    Interaction,
+    InteractionType,
     LocalMirror,
 )
 from apexbridge.cli import app
@@ -380,3 +382,41 @@ def test_ingest_plan_missing_csv_exits_nonzero(db: Path, tmp_path: Path) -> None
     )
     assert result.exit_code == 2
     assert "CSV file not found" in result.stdout
+
+
+def test_stale_command_lists_quiet_contacts(db: Path) -> None:
+    with LocalMirror(db) as mirror:
+        repo = CRMRepository(mirror)
+        now = datetime.now()
+        fresh = repo.create_contact(Contact(first_name="A", last_name="Fresh"))
+        repo.create_interaction(
+            Interaction(contact_id=fresh.id, type=InteractionType.EMAIL, occurred_at=now)
+        )
+        repo.create_contact(Contact(first_name="B", last_name="Quiet"))
+
+    result = runner.invoke(app, ["stale", "--days", "30", "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "Quiet" in result.stdout
+    assert "Fresh" not in result.stdout
+    assert "LastInteraction" in result.stdout
+
+
+def test_stale_command_includes_old_interaction_timestamp(db: Path) -> None:
+    old_ts = datetime(2025, 1, 15, 12, 0, 0)
+    with LocalMirror(db) as mirror:
+        repo = CRMRepository(mirror)
+        old_contact = repo.create_contact(Contact(first_name="Ada", last_name="Dormant"))
+        repo.create_interaction(
+            Interaction(contact_id=old_contact.id, type=InteractionType.CALL, occurred_at=old_ts)
+        )
+
+    result = runner.invoke(app, ["stale", "--days", "30", "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "Dormant" in result.stdout
+    assert "2025-01-15" in result.stdout
+
+
+def test_stale_command_empty(db: Path) -> None:
+    result = runner.invoke(app, ["stale", "--days", "30", "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "stale contacts" in result.stdout
