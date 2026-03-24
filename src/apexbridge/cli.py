@@ -12,6 +12,7 @@ from typing import Annotated, Any
 
 import polars as pl
 import typer
+import yaml
 from rich.console import Console
 from rich.table import Table
 
@@ -29,7 +30,7 @@ from apexbridge.crm import (
 )
 from apexbridge.ingest import Plan, apply_plan, plan_upsert
 from apexbridge.login import SalesforceLogin
-from apexbridge.mirror import LocalMirror
+from apexbridge.mirror import LocalMirror, _validate_sobject
 
 __all__ = ["app", "main"]
 
@@ -44,10 +45,12 @@ contacts_app = typer.Typer(help="Manage contacts.", no_args_is_help=True)
 companies_app = typer.Typer(help="Manage companies.", no_args_is_help=True)
 pipeline_app = typer.Typer(help="Track applications and follow-ups.", no_args_is_help=True)
 ingest_app = typer.Typer(help="Import CSV contacts.", no_args_is_help=True)
+schema_app = typer.Typer(help="Inspect and diff mirror schemas.", no_args_is_help=True)
 app.add_typer(contacts_app, name="contacts")
 app.add_typer(companies_app, name="companies")
 app.add_typer(pipeline_app, name="pipeline")
 app.add_typer(ingest_app, name="ingest")
+app.add_typer(schema_app, name="schema")
 
 console = Console()
 
@@ -511,6 +514,86 @@ def ingest_apply(
         f"[green]Applied: {result['created']} created, "
         f"{result['updated']} updated, {result['failed']} failed[/green]"
     )
+
+
+# --------------------------------------------------------------------------
+# schema
+# --------------------------------------------------------------------------
+
+
+def _load_schema_yaml(path: Path) -> dict[str, dict[str, str]]:
+    if not path.is_file():
+        raise _fail(f"Schema file not found: {path}", code=2)
+    raw = yaml.safe_load(path.read_text(encoding="utf-8"))
+    if raw is None:
+        return {}
+    if not isinstance(raw, dict):
+        raise _fail(f"Invalid schema YAML in {path}: expected mapping", code=2)
+    parsed: dict[str, dict[str, str]] = {}
+    for table, cols in raw.items():
+        if not isinstance(cols, dict):
+            raise _fail(f"Invalid schema YAML in {path}: table {table!r} must map columns", code=2)
+        parsed[str(table)] = {str(k): str(v) for k, v in cols.items()}
+    return parsed
+
+
+@schema_app.command("snapshot")
+def schema_snapshot(
+    output: Annotated[Path, typer.Option("--output", "-o", help="Destination YAML file.")],
+    db: Annotated[Path, typer.Option("--db", help="DuckDB database path.")] = DEFAULT_DB,
+) -> None:
+    """Write the local mirror schema to a YAML file."""
+    snapshot: dict[str, dict[str, str]] = {}
+    with _open_mirror(db) as mirror:
+        for table in sorted(mirror.list_tables()):
+            _validate_sobject(table)
+            cols = mirror.conn.execute(f"DESCRIBE {table}").fetchall()
+            snapshot[table] = {str(row[0]): str(row[1]) for row in cols}
+    output.parent.mkdir(parents=True, exist_ok=True)
+    output.write_text(yaml.safe_dump(snapshot, sort_keys=False), encoding="utf-8")
+    console.print(f"[green]Wrote schema snapshot ({len(snapshot)} tables) to {output}[/green]")
+
+
+@schema_app.command("diff")
+def schema_diff(
+    old_path: Annotated[Path, typer.Argument(help="Baseline schema YAML.")],
+    new_path: Annotated[Path, typer.Argument(help="Target schema YAML.")],
+) -> None:
+    """Compare two schema YAML snapshots and report added, removed, or retyped columns."""
+    old_schema = _load_schema_yaml(old_path)
+    new_schema = _load_schema_yaml(new_path)
+
+    changes: list[tuple[str, str, str]] = []
+    for table in sorted(set(old_schema) | set(new_schema)):
+        old_cols = old_schema.get(table, {})
+        new_cols = new_schema.get(table, {})
+        if table not in old_schema and not new_cols:
+            changes.append(("+", table, "(table)"))
+            continue
+        if table not in new_schema and not old_cols:
+            changes.append(("-", table, "(table)"))
+            continue
+        for col in sorted(set(old_cols) | set(new_cols)):
+            if col not in old_cols:
+                changes.append(("+", f"{table}.{col}", new_cols[col]))
+            elif col not in new_cols:
+                changes.append(("-", f"{table}.{col}", old_cols[col]))
+            elif old_cols[col] != new_cols[col]:
+                changes.append(("~", f"{table}.{col}", f"{old_cols[col]} -> {new_cols[col]}"))
+
+    if not changes:
+        console.print("[green]No schema differences.[/green]")
+        return
+
+    df = pl.DataFrame(
+        {
+            "Change": [c[0] for c in changes],
+            "Column": [c[1] for c in changes],
+            "Type": [c[2] for c in changes],
+        }
+    )
+    _render(df, "schema diff")
+    raise typer.Exit(1)
 
 
 def main(argv: list[str] | None = None) -> Any:
