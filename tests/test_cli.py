@@ -6,6 +6,7 @@ from datetime import datetime, timedelta
 from pathlib import Path
 
 import pytest
+import yaml
 from typer.testing import CliRunner
 
 from apexbridge import (
@@ -420,3 +421,63 @@ def test_stale_command_empty(db: Path) -> None:
     result = runner.invoke(app, ["stale", "--days", "30", "--db", str(db)])
     assert result.exit_code == 0, result.stdout
     assert "stale contacts" in result.stdout
+
+
+def test_schema_snapshot_writes_yaml(db: Path, tmp_path: Path) -> None:
+    _seed(db)
+    out = tmp_path / "nested" / "schema.yaml"
+    result = runner.invoke(app, ["schema", "snapshot", "--output", str(out), "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    loaded = yaml.safe_load(out.read_text(encoding="utf-8"))
+    assert "Contact" in loaded
+    assert loaded["Contact"]["Id"] == "VARCHAR"
+
+
+def test_schema_diff_reports_added_column(tmp_path: Path) -> None:
+    old = tmp_path / "old.yaml"
+    new = tmp_path / "new.yaml"
+    old.write_text("Contact: {Id: VARCHAR}\n", encoding="utf-8")
+    new.write_text("Contact: {Id: VARCHAR, Email: VARCHAR}\n", encoding="utf-8")
+    result = runner.invoke(app, ["schema", "diff", str(old), str(new)])
+    assert result.exit_code == 1
+    assert "Email" in result.stdout
+    assert "+" in result.stdout
+
+
+def test_schema_diff_reports_removed_retyped_and_tables(tmp_path: Path) -> None:
+    old = tmp_path / "old.yaml"
+    new = tmp_path / "new.yaml"
+    old.write_text(
+        "Contact: {Id: VARCHAR, Legacy: VARCHAR, Age: VARCHAR}\nLegacyObj: {Id: VARCHAR}\n",
+        encoding="utf-8",
+    )
+    new.write_text(
+        "Contact: {Id: VARCHAR, Age: BIGINT, NewCol: VARCHAR}\nAccount: {Id: VARCHAR}\n",
+        encoding="utf-8",
+    )
+    result = runner.invoke(app, ["schema", "diff", str(old), str(new)])
+    assert result.exit_code == 1
+    assert "- " in result.stdout
+    assert "~ " in result.stdout
+    assert "+ " in result.stdout
+    assert "Legacy" in result.stdout
+    assert "Age" in result.stdout
+    assert "Account" in result.stdout
+
+
+def test_schema_diff_identical_exits_zero(tmp_path: Path) -> None:
+    old = tmp_path / "old.yaml"
+    new = tmp_path / "new.yaml"
+    old.write_text("Contact: {Id: VARCHAR}\n", encoding="utf-8")
+    new.write_text("Contact: {Id: VARCHAR}\n", encoding="utf-8")
+    result = runner.invoke(app, ["schema", "diff", str(old), str(new)])
+    assert result.exit_code == 0, result.stdout
+
+
+def test_schema_diff_missing_file_exits_nonzero(tmp_path: Path) -> None:
+    old = tmp_path / "missing.yaml"
+    new = tmp_path / "new.yaml"
+    new.write_text("Contact: {Id: VARCHAR}\n", encoding="utf-8")
+    result = runner.invoke(app, ["schema", "diff", str(old), str(new)])
+    assert result.exit_code == 2
+    assert "Schema file not found" in result.stdout
