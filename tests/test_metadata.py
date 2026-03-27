@@ -369,3 +369,50 @@ def test_metadata_type_handle_api_response_success() -> None:
 
     # Should not raise
     MetadataType._handle_api_response([result])
+
+
+def test_metadata_type_call_and_multi_read() -> None:
+    from apexbridge.metadata import MetadataType
+
+    mock_service = MagicMock()
+    mock_service.readMetadata.return_value = [{"fullName": "ObjA"}, {"fullName": "ObjB"}]
+    mock_zeep_type = MagicMock(return_value={"fullName": "ObjA"})
+    mt = MetadataType("CustomObject", mock_service, mock_zeep_type, MagicMock())
+
+    built = mt(fullName="ObjA")
+    assert built == {"fullName": "ObjA"}
+    read_res = mt.read(["ObjA", "ObjB"])
+    assert isinstance(read_res, list)
+    assert len(read_res) == 2
+
+
+def test_sf_mdapi_type_and_metadata_api_proxies() -> None:
+    from apexbridge.metadata import MetadataType
+
+    sf = _sf()
+    api = sf.mdapi
+    assert api.mdapi._api is api
+
+    custom_obj = api.CustomObject
+    assert isinstance(custom_obj, MetadataType)
+    assert custom_obj._name == "CustomObject"
+
+    custom_obj_via_prop = api.mdapi.CustomObject
+    assert isinstance(custom_obj_via_prop, MetadataType)
+
+    with pytest.raises(AttributeError):
+        _ = api._private
+    with pytest.raises(AttributeError):
+        _ = api.NoSuchMetadataTypeXYZ
+    with pytest.raises(AttributeError):
+        _ = api.mdapi._private
+    with pytest.raises(AttributeError):
+        _ = api.mdapi.NoSuchMetadataTypeXYZ
+
+    mock_service = MagicMock()
+    mock_service.describeMetadata.return_value = {"organizationNamespace": ""}
+    mock_service.listMetadata.return_value = [{"fullName": "Account"}]
+    api._service = mock_service
+
+    assert api.describe_metadata() == {"organizationNamespace": ""}
+    assert api.list_metadata([{"type": "CustomObject"}]) == [{"fullName": "Account"}]
