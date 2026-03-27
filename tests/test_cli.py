@@ -481,3 +481,101 @@ def test_schema_diff_missing_file_exits_nonzero(tmp_path: Path) -> None:
     result = runner.invoke(app, ["schema", "diff", str(old), str(new)])
     assert result.exit_code == 2
     assert "Schema file not found" in result.stdout
+
+
+def test_sync_success_and_per_object_failure(db: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    import apexbridge.cli as cli_mod
+
+    class _FakeBulkType:
+        def __init__(self, pages: list[str], fail: bool = False) -> None:
+            self._pages = pages
+            self._fail = fail
+
+        def query_all(self, soql: str, *, max_records: int = 50000) -> list[str]:
+            if self._fail:
+                raise RuntimeError("boom")
+            return self._pages
+
+    class _FakeSObject:
+        def __init__(self, fields: list[str]) -> None:
+            self._fields = fields
+
+        def describe(self) -> dict[str, object]:
+            return {"fields": [{"name": f} for f in self._fields]}
+
+    class _FakeBulkNS:
+        def __init__(self) -> None:
+            self.Contact = _FakeBulkType(["Id,Name\n003A,Ada\n"])
+            self.Account = _FakeBulkType([], fail=True)
+
+    class _FakeSF:
+        def __init__(self) -> None:
+            self.bulk2 = _FakeBulkNS()
+            self.Contact = _FakeSObject(["Id", "Name"])
+            self.Account = _FakeSObject(["Id", "Name"])
+            self.last_headers = {"Sforce-Limit-Info": "api-usage=10/15000"}
+
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
+    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: _FakeSF())
+    monkeypatch.setenv("SALESFORCE_USERNAME", "u@example.com")
+    monkeypatch.setenv("SALESFORCE_PASSWORD", "secret")
+
+    result = runner.invoke(app, ["sync", "Contact", "Account", "--db", str(db)])
+    assert result.exit_code == 0, result.stdout
+    assert "Contact: 1 rows synced" in result.stdout
+    assert "Account: sync failed: boom" in result.stdout
+
+    with LocalMirror(db) as mirror:
+        df = mirror.get_table("Contact")
+        assert df["Name"].to_list() == ["Ada"]
+        assert mirror.status()["api"]["remaining"] == 14990
+
+
+def test_pipeline_summary_and_radar_empty_states(db: Path) -> None:
+    summary_res = runner.invoke(app, ["pipeline", "summary", "--db", str(db)])
+    assert summary_res.exit_code == 0
+    assert "No applications yet" in summary_res.stdout
+
+    radar_res = runner.invoke(app, ["pipeline", "radar", "--db", str(db)])
+    assert radar_res.exit_code == 0
+    assert "No pending follow-ups" in radar_res.stdout
+
+
+def test_schema_diff_empty_tables_and_invalid_yaml(tmp_path: Path) -> None:
+    empty_a = tmp_path / "empty_a.yaml"
+    empty_b = tmp_path / "empty_b.yaml"
+    empty_a.write_text("", encoding="utf-8")
+    empty_b.write_text("Account: {}\n", encoding="utf-8")
+
+    res_same = runner.invoke(app, ["schema", "diff", str(empty_a), str(empty_a)])
+    assert res_same.exit_code == 0
+    assert "No schema differences" in res_same.stdout
+
+    res_added_empty = runner.invoke(app, ["schema", "diff", str(empty_a), str(empty_b)])
+    assert res_added_empty.exit_code == 1
+    assert "(table)" in res_added_empty.stdout
+
+    res_removed_empty = runner.invoke(app, ["schema", "diff", str(empty_b), str(empty_a)])
+    assert res_removed_empty.exit_code == 1
+    assert "(table)" in res_removed_empty.stdout
+
+    bad_root = tmp_path / "bad_root.yaml"
+    bad_root.write_text("- not_a_dict\n", encoding="utf-8")
+    res_bad_root = runner.invoke(app, ["schema", "diff", str(bad_root), str(empty_a)])
+    assert res_bad_root.exit_code == 2
+    assert "expected mapping" in " ".join(res_bad_root.stdout.split())
+
+    bad_table = tmp_path / "bad_table.yaml"
+    bad_table.write_text("Contact: [Id]\n", encoding="utf-8")
+    res_bad_table = runner.invoke(app, ["schema", "diff", str(bad_table), str(empty_a)])
+    assert res_bad_table.exit_code == 2
+    assert "must map columns" in " ".join(res_bad_table.stdout.split())
+
+
+def test_cli_main_entrypoint(capsys: pytest.CaptureFixture[str]) -> None:
+    from apexbridge.cli import main
+
+    with pytest.raises(SystemExit) as exc_info:
+        main(["version"])
+    assert exc_info.value.code == 0
+    assert capsys.readouterr().out.strip()

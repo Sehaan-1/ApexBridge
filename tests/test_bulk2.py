@@ -1061,3 +1061,197 @@ def test_bulk2_delimiter_enums() -> None:
     assert _get_delimiter(Bulk2ColumnDelimiter.SEMICOLON) == ";"
     assert _get_line_ending(Bulk2LineEnding.LF) == "\n"
     assert _get_line_ending(Bulk2LineEnding.CRLF) == "\r\n"
+
+
+def test_bulk2_split_csv_totally_empty() -> None:
+    chunks = list(
+        _split_csv_constant_memory(
+            "",
+            batch_size=10,
+            delimiter=Bulk2ColumnDelimiter.COMMA,
+            line_ending=Bulk2LineEnding.LF,
+        )
+    )
+    assert chunks == []
+
+
+@responses.activate
+def test_bulk2_delete_job_and_validation_errors() -> None:
+    sf = _sf()
+    client = _Bulk2Client(sf)
+
+    responses.delete(f"{BASE_INGEST}/750xx", json={"id": "750xx", "state": "Aborted"})
+    deleted = client.delete_job("750xx", is_query=False)
+    assert deleted["state"] == Bulk2JobState.aborted
+
+    with pytest.raises(ValueError, match="query is required"):
+        client.create_job(Bulk2Operation.query)
+    with pytest.raises(ValueError, match="object_name is required"):
+        client.create_job(Bulk2Operation.insert)
+
+    responses.put(f"{BASE_INGEST}/750xx/batches", status=200, body="Bad CSV")
+    with pytest.raises(SalesforceGeneralError, match="Bad CSV"):
+        client.upload_batch("750xx", "Id\n001\n")
+
+
+@responses.activate
+def test_bulk2_download_query_results_locator_and_invalid_dir(tmp_path: os.PathLike[str]) -> None:
+    sf = _sf()
+    client = _Bulk2Client(sf)
+    with pytest.raises(ValueError, match="not a directory"):
+        client.download_query_results("750xx", os.fspath(tmp_path) + "_missing")
+
+    responses.get(
+        f"{BASE_QUERY}/750xx/results",
+        body="Id,Name\n001,Acme\n",
+        headers={"Sforce-Locator": "null", "Sforce-NumberOfRecords": "1"},
+        stream=True,
+    )
+    res = client.download_query_results("750xx", os.fspath(tmp_path), locator="loc1")
+    assert res["locator"] == ""
+    assert res["number_of_records"] == 1
+    assert os.path.isfile(res["file"])
+
+
+@responses.activate
+def test_bulk2_private_attr_and_not_open_job_and_cleanup_error() -> None:
+    sf = _sf()
+    with pytest.raises(AttributeError):
+        _ = sf.bulk2._private
+
+    responses.post(
+        BASE_INGEST,
+        json={"id": "750xx", "state": "Aborted", "operation": "insert", "object": "Account"},
+        status=201,
+    )
+    responses.get(f"{BASE_INGEST}/750xx", status=500, body="server error")
+    with pytest.raises(SalesforceGeneralError, match="job not open"):
+        sf.bulk2.Account.insert(records=[{"Name": "Acme"}])
+
+
+@responses.activate
+def test_bulk2_ingest_csv_file_and_update_delete_hard_delete(tmp_path: os.PathLike[str]) -> None:
+    sf = _sf()
+
+    def _mock_ingest_cycle(op: str) -> None:
+        responses.post(
+            BASE_INGEST,
+            json={"id": "750xx", "state": "Open", "operation": op, "object": "Account"},
+            status=201,
+        )
+        responses.put(f"{BASE_INGEST}/750xx/batches", status=201)
+        responses.patch(f"{BASE_INGEST}/750xx", json={"id": "750xx", "state": "UploadComplete"})
+        responses.get(
+            f"{BASE_INGEST}/750xx",
+            json={
+                "id": "750xx",
+                "state": "JobComplete",
+                "numberRecordsProcessed": 1,
+                "numberRecordsFailed": 0,
+            },
+        )
+
+    upsert_csv = os.path.join(os.fspath(tmp_path), "upsert.csv")
+    with open(upsert_csv, "w", encoding="utf-8") as f:
+        f.write("External__c,Name\nEXT1,Acme\n")
+    _mock_ingest_cycle("upsert")
+    res_upsert = sf.bulk2.Account.upsert(csv_file=upsert_csv, external_id_field="External__c")
+    assert res_upsert[0]["numberRecordsProcessed"] == 1
+
+    update_csv = os.path.join(os.fspath(tmp_path), "update.csv")
+    with open(update_csv, "w", encoding="utf-8") as f:
+        f.write("Id,Name\n001,Acme\n")
+    _mock_ingest_cycle("update")
+    assert (
+        sf.bulk2.Account.update(records=[{"Id": "001", "Name": "Acme"}])[0][
+            "numberRecordsProcessed"
+        ]
+        == 1
+    )
+    _mock_ingest_cycle("update")
+    assert sf.bulk2.Account.update(csv_file=update_csv)[0]["numberRecordsProcessed"] == 1
+
+    id_csv = os.path.join(os.fspath(tmp_path), "ids.csv")
+    with open(id_csv, "w", encoding="utf-8") as f:
+        f.write("Id\n001\n")
+    _mock_ingest_cycle("delete")
+    assert sf.bulk2.Account.delete(csv_file=id_csv)[0]["numberRecordsProcessed"] == 1
+
+    _mock_ingest_cycle("hardDelete")
+    assert sf.bulk2.Account.hard_delete(csv_file=id_csv)[0]["numberRecordsProcessed"] == 1
+
+    bad_id_csv = os.path.join(os.fspath(tmp_path), "bad_ids.csv")
+    with open(bad_id_csv, "w", encoding="utf-8") as f:
+        f.write("Id,Name\n001,Acme\n")
+    with pytest.raises(ValueError, match="only the Id column"):
+        sf.bulk2.Account.hard_delete(csv_file=bad_id_csv)
+
+    for fn in (
+        sf.bulk2.Account.upsert,
+        sf.bulk2.Account.update,
+        sf.bulk2.Account.delete,
+        sf.bulk2.Account.hard_delete,
+    ):
+        with pytest.raises(ValueError, match="exactly one"):
+            fn()
+
+
+@responses.activate
+def test_bulk2_query_all_and_download_multi_page_and_file_results(
+    tmp_path: os.PathLike[str],
+) -> None:
+    sf = _sf()
+    responses.post(
+        BASE_QUERY,
+        json={"id": "750q1", "state": "Open", "operation": "queryAll"},
+        status=201,
+    )
+    responses.get(f"{BASE_QUERY}/750q1", json={"id": "750q1", "state": "JobComplete"})
+    responses.get(
+        f"{BASE_QUERY}/750q1/results",
+        body="Id\n001\n",
+        headers={"Sforce-Locator": "page2", "Sforce-NumberOfRecords": "1"},
+    )
+    responses.get(
+        f"{BASE_QUERY}/750q1/results",
+        body="Id\n002\n",
+        headers={"Sforce-Locator": "", "Sforce-NumberOfRecords": "1"},
+    )
+    pages = list(sf.bulk2.Account.query_all("SELECT Id FROM Account"))
+    assert pages == ["Id\n001\n", "Id\n002\n"]
+
+    responses.post(
+        BASE_QUERY,
+        json={"id": "750q2", "state": "Open", "operation": "query"},
+        status=201,
+    )
+    responses.get(f"{BASE_QUERY}/750q2", json={"id": "750q2", "state": "JobComplete"})
+    responses.get(
+        f"{BASE_QUERY}/750q2/results",
+        body="Id\n001\n",
+        headers={"Sforce-Locator": "page2", "Sforce-NumberOfRecords": "1"},
+        stream=True,
+    )
+    responses.get(
+        f"{BASE_QUERY}/750q2/results",
+        body="Id\n002\n",
+        headers={"Sforce-Locator": "", "Sforce-NumberOfRecords": "1"},
+        stream=True,
+    )
+    dl_results = sf.bulk2.Account.download("SELECT Id FROM Account", os.fspath(tmp_path))
+    assert len(dl_results) == 2
+
+    unproc_path = os.path.join(os.fspath(tmp_path), "unproc.csv")
+    succ_path = os.path.join(os.fspath(tmp_path), "succ.csv")
+    responses.get(f"{BASE_INGEST}/750xx/unprocessedRecords", body="Id\n003\n", stream=True)
+    responses.get(f"{BASE_INGEST}/750xx/successfulResults", body="Id\n001\n", stream=True)
+    assert sf.bulk2.Account.get_unprocessed_records("750xx", file=unproc_path) is None
+    assert sf.bulk2.Account.get_successful_records("750xx", file=succ_path) is None
+    assert os.path.isfile(unproc_path)
+    assert os.path.isfile(succ_path)
+
+    responses.get(f"{BASE_INGEST}/750empty/successfulResults", body="")
+    responses.get(f"{BASE_INGEST}/750empty/failedResults", body="")
+    responses.get(f"{BASE_INGEST}/750empty/unprocessedRecords", body="")
+    parsed = sf.bulk2.Account.get_all_ingest_records("750empty")
+    assert parsed == {"successfulRecords": [], "failedRecords": [], "unprocessedRecords": []}

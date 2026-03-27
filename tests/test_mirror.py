@@ -332,3 +332,83 @@ def test_status_lists_tables_with_row_counts_and_sync_records_limit_header(
         assert status["tables"]["Contact"]["watermark"] is not None
         assert status["api"]["remaining"] == 14750
         assert "_api_usage" not in mirror.list_tables()
+
+
+def test_mirror_validation_and_parsing_helpers() -> None:
+    from apexbridge.mirror import (
+        _format_ts,
+        _parse_limit_header,
+        _parse_sf_timestamp,
+        _to_utc_naive,
+    )
+
+    naive = datetime(2026, 11, 28, 12, 0, 0)
+    aware = datetime(2026, 11, 28, 12, 0, 0, tzinfo=timezone.utc)
+    assert _parse_sf_timestamp(naive) == aware
+    assert _parse_sf_timestamp(aware) == aware
+    assert _parse_sf_timestamp("") is None
+    assert _parse_sf_timestamp(123) is None
+    assert _parse_sf_timestamp("not-a-timestamp") is None
+    assert _parse_sf_timestamp("2026-11-28T12:00:00Z") == aware
+    assert _to_utc_naive(naive) == naive
+    assert _parse_limit_header("") is None
+    assert _parse_limit_header("other=10/20") is None
+    assert _format_ts(None) is None
+    assert _format_ts("2026-11-28") == "2026-11-28"
+
+
+def test_mirror_rejects_invalid_sobject_and_column_names() -> None:
+    with LocalMirror(":memory:") as mirror:
+        with pytest.raises(ValueError, match="Invalid SObject"):
+            mirror.ensure_table("Bad-Name")
+        with pytest.raises(ValueError, match="Invalid column"):
+            mirror.ensure_table("Contact", ["bad col"])
+
+
+def test_ensure_table_filters_reserved_and_adds_id() -> None:
+    with LocalMirror(":memory:") as mirror:
+        mirror.ensure_table("Contact", ["Name", "_raw", "_synced_at", "Name"])
+        df = mirror.get_table("Contact")
+        assert list(df.columns) == ["Id", "Name", "_raw", "_synced_at"]
+
+
+def test_upsert_csv_page_handles_empty_and_reserved_columns() -> None:
+    with LocalMirror(":memory:") as mirror:
+        mirror.ensure_table("Contact", ["Id", "Name"])
+        assert mirror._upsert_csv_page("Contact", "") == 0
+        assert mirror._upsert_csv_page("Contact", b"   \n") == 0
+        assert mirror._upsert_csv_page("Contact", "Id,Name\n") == 0
+        assert mirror._upsert_csv_page("Contact", "_raw,_synced_at\nx,y\n") == 0
+        assert mirror._upsert_csv_page("Contact", "Id,Name,_raw\n003A,Ada,{}\n") == 1
+        assert mirror.get_table("Contact")["Name"].to_list() == ["Ada"]
+
+
+def test_status_empty_and_legacy_table_without_synced_at() -> None:
+    with LocalMirror(":memory:") as mirror:
+        empty_status = mirror.status()
+        assert empty_status == {"tables": {}, "api": {"remaining": None, "recorded_at": None}}
+
+        mirror.conn.execute("CREATE TABLE Account (Id VARCHAR PRIMARY KEY, Name VARCHAR)")
+        mirror.conn.execute("INSERT INTO Account VALUES ('001A', 'Acme')")
+        status = mirror.status()
+        assert status["tables"]["Account"] == {
+            "rows": 1,
+            "last_synced": None,
+            "watermark": None,
+        }
+
+
+def test_sync_object_incremental_aware_watermark_and_empty_ids(tmp_path: Path) -> None:
+    with LocalMirror(tmp_path / "m.duckdb") as mirror:
+        mirror._ensure_sync_state()
+        aware_wm = datetime(2026, 11, 28, 10, 0, tzinfo=timezone.utc)
+        mirror._write_sync_state("Contact", aware_wm, aware_wm, 0)
+        sf = _FakeSF(
+            [],
+            headers={"Sforce-Limit-Info": "api-usage=50/15000"},
+            updated_payload={"ids": []},
+            deleted_payload={"deletedRecords": []},
+        )
+        count = mirror.sync_object(sf, "Contact", incremental=True)  # type: ignore[arg-type]
+        assert count == 0
+        assert mirror.status()["api"]["remaining"] == 14950
