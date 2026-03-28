@@ -23,11 +23,12 @@ Every slice ships as one PR that keeps `main` linted, typed, and tested.
 | #2 | Authentication & session layer | merged |
 | #3 | Core client, SObject CRUD, request hardening | merged |
 | #4 | SOQL/SOSL engine and safe formatting | merged |
-| #5 | Bulk API 2.0 | in review |
-| #6 | Metadata & org describe | planned |
-| #7 | Incremental local mirror | planned |
-| #8 | CSV dedupe & bulk upsert pipeline | planned |
-| #9 | CLI, health and follow-up radar | planned |
+| #5 | Bulk API 2.0 | merged |
+| #6 | Metadata & org describe | merged |
+| #7 | Incremental local mirror (`mirror.py`) | merged |
+| #8 | CRM domain model & CSV ingest pipeline (`crm.py`, `ingest.py`) | merged |
+| #9 | CLI, stale-contact radar & schema diff (`cli.py`) | merged |
+| #10 | Dev-org seed script, docs reconciliation & `0.1.0` release | merged |
 
 The full breakdown, including the libraries adopted per slice and the Phase 2
 use-case options, lives in [`docs/ROADMAP.md`](docs/ROADMAP.md).
@@ -135,7 +136,8 @@ preserve the original row alongside Salesforce error codes.
 ## Workbench CLI
 
 After `uv sync`, the `apexbridge` console script gives an offline-first CRM
-workbench over the local DuckDB mirror. Only `sync` talks to Salesforce.
+workbench over the local DuckDB mirror. Only `sync` and `ingest apply --apply`
+talk to Salesforce.
 
 ```bash
 # Pull SObjects into the mirror (credentials from env)
@@ -143,21 +145,29 @@ export SALESFORCE_USERNAME=me@example.com
 export SALESFORCE_PASSWORD=... SALESFORCE_SECURITY_TOKEN=...
 apexbridge sync Contact Account --db workbench.duckdb
 
-# Offline: contacts, companies, pipeline, follow-ups
+# Offline: contacts, companies, pipeline, follow-ups, stale radar
 apexbridge contacts add --first Grace --last Hopper --email grace@example.com
 apexbridge contacts search hopper
 apexbridge companies add --name Globex --industry Manufacturing
 apexbridge pipeline add --role "Staff Engineer" --stage applied
 apexbridge pipeline radar
 apexbridge pipeline summary
+apexbridge stale --days 30
 
-# Ad-hoc SQL and exports over the mirror
+# CSV dedupe & bulk upsert (dry-run by default; --apply writes to Salesforce)
+apexbridge ingest plan contacts.csv --db workbench.duckdb
+apexbridge ingest apply contacts.csv --apply --fallout fallout.csv --db workbench.duckdb
+
+# Schema snapshots, ad-hoc local SQL, and exports over the mirror
+apexbridge schema snapshot --output schema.yaml --db workbench.duckdb
+apexbridge schema diff old.yaml schema.yaml
 apexbridge query "SELECT Stage, COUNT(*) FROM Application GROUP BY Stage"
 apexbridge export Contact --output contacts.csv
 ```
 
 Every command accepts `--db`; the default is `apexbridge.duckdb` in the current
-directory.
+directory. A helper script `scripts/seed_dev_org.py` (dry-run by default; pass
+`--yes` to write) can populate a Developer Edition org with sample records.
 
 ## Development
 
@@ -166,7 +176,7 @@ Requires [uv](https://docs.astral.sh/uv/) and Python 3.10+.
 ```bash
 uv sync
 uv run ruff check .
-uv run ruff format --check .
+uv run ruff format --check src tests scripts
 uv run mypy .
 uv run pytest -q --cov --cov-report=term-missing
 ```
@@ -174,11 +184,14 @@ uv run pytest -q --cov --cov-report=term-missing
 ## Layout
 
 ```text
-src/apexbridge/        # Phase 1 library (public, typed, zero hidden globals)
-src/apexbridge/workbench/  # Phase 2 product layer (added from PR #7)
-tests/                 # pytest suite, one file (or package) per slice
-docs/ROADMAP.md        # slice plan and library decisions
-docs/adr/              # architecture decision records
+src/apexbridge/
+  api.py, bulk2.py, exceptions.py, format.py, login.py, metadata.py, _urls.py  # Phase 1 library
+  mirror.py, crm.py, ingest.py, cli.py                                         # Phase 2 workbench
+scripts/seed_dev_org.py  # dev-org sample data seeder (--yes gate)
+tests/                   # pytest suite, one file per module
+docs/ROADMAP.md          # slice plan and library decisions
+docs/adr/                # architecture decision records
+CHANGELOG.md             # release history
 ```
 
 ## Principles
