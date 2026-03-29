@@ -313,6 +313,10 @@ def test_ingest_apply_requires_credentials(db: Path, tmp_path: Path) -> None:
     assert "Missing credentials" in result.stdout
 
 
+def _noop_factory(**_kw: object) -> object:
+    return object()
+
+
 def test_ingest_apply_executes_with_flag_and_credentials(
     db: Path, tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
@@ -323,8 +327,8 @@ def test_ingest_apply_executes_with_flag_and_credentials(
     fallout = tmp_path / "fallout.csv"
     called: list[tuple[object, object, str, Path | None]] = []
 
-    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
-    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: object())
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", _noop_factory)
+    monkeypatch.setattr(cli_mod, "Salesforce", _noop_factory)
 
     def _fake_apply(
         plan: object, sf: object, sobject: str = "Contact", *, fallout_path: Path | None = None
@@ -363,8 +367,8 @@ def test_ingest_apply_rejects_review_rows_on_apply(
     _seed(db)
     csv_path = tmp_path / "contacts.csv"
     csv_path.write_text("first_name,last_name\nAlice,Ngg\n", encoding="utf-8")
-    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
-    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: object())
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", _noop_factory)
+    monkeypatch.setattr(cli_mod, "Salesforce", _noop_factory)
     monkeypatch.setenv("SALESFORCE_USERNAME", "u@example.com")
     monkeypatch.setenv("SALESFORCE_PASSWORD", "secret")
 
@@ -515,8 +519,11 @@ def test_sync_success_and_per_object_failure(db: Path, monkeypatch: pytest.Monke
             self.Account = _FakeSObject(["Id", "Name"])
             self.last_headers = {"Sforce-Limit-Info": "api-usage=10/15000"}
 
-    monkeypatch.setattr(cli_mod, "SalesforceLogin", lambda **kw: object())
-    monkeypatch.setattr(cli_mod, "Salesforce", lambda **kw: _FakeSF())
+    def _make_fake_sf(**_kw: object) -> _FakeSF:
+        return _FakeSF()
+
+    monkeypatch.setattr(cli_mod, "SalesforceLogin", _noop_factory)
+    monkeypatch.setattr(cli_mod, "Salesforce", _make_fake_sf)
     monkeypatch.setenv("SALESFORCE_USERNAME", "u@example.com")
     monkeypatch.setenv("SALESFORCE_PASSWORD", "secret")
 
