@@ -1,51 +1,58 @@
 # ApexBridge
 
-A typed, security-hardened Salesforce client for Python — and a personal CRM
-workbench built on top of it.
+![Python 3.10+](https://img.shields.io/badge/Python-3.10%2B-3776AB?style=flat-square&logo=python&logoColor=white)
+![Salesforce REST v62.0](https://img.shields.io/badge/Salesforce-REST%20%C2%B7%20Apex%20%C2%B7%20SOQL-00A1E0?style=flat-square&logo=salesforce&logoColor=white)
+![OAuth 2.0 & Connected Apps](https://img.shields.io/badge/Auth-OAuth%202.0%20%C2%B7%20JWT%20%C2%B7%20Connected%20Apps-2EA44F?style=flat-square)
+![Typed PEP 561](https://img.shields.io/badge/Typing-mypy%20strict%20%C2%B7%20PEP%20561-1f6feb?style=flat-square)
+![JSON & DuckDB](https://img.shields.io/badge/Data-JSON%20%C2%B7%20DuckDB%20%C2%B7%20Polars-FF6F00?style=flat-square)
 
-ApexBridge is delivered in two phases:
+A typed, security-hardened **Python** client for **Salesforce REST APIs**, **Apex** REST endpoints, **SOQL/SOSL**, **Bulk API 2.0**, and **Connected App OAuth** flows — paired with an offline-first CRM workbench built on top.
 
-1. **Phase 1 — the base.** A slice-by-slice rebuild of the useful public surface
-   of [`simple-salesforce`](https://github.com/simple-salesforce/simple-salesforce):
-   authentication, SObject CRUD, SOQL/SOSL, Bulk API 2.0, and the Metadata API.
-2. **Phase 2 — the product.** A local-first career and network workbench on the
-   same client: an incremental offline mirror, CSV dedupe with dry-run bulk
-   upserts, and an interactive terminal UI with follow-up alerts and schema drift
-   detection.
+Every call parses **JSON** responses into typed Python structures while enforcing strict Salesforce instance-URL validation, redirect blocking, path-segment checks, and idempotent retries.
 
-Every slice ships as one PR that keeps `main` linted, typed, and tested.
+## Use Case
 
-## Status
+1. **Salesforce Integration Library (Phase 1)** — A standalone Python client covering Connected App **OAuth** flows, SObject CRUD via **Salesforce REST APIs**, custom **Apex** endpoint invocation (`/apexrest/`), injection-safe **SOQL** queries, **Bulk 2.0** CSV streaming, and SOAP **Metadata API** deploys.
+2. **Personal Career & Network CRM Workbench (Phase 2)** — An offline-first CLI backed by a Salesforce Developer Edition org. It mirrors org SObjects and raw **JSON** payloads into DuckDB + Polars so you can track job applications and follow-up deadlines, detect stale contacts, dedupe messy contact CSVs before dry-run Bulk 2.0 upserts, and diff schema drift locally.
 
-| PR | Slice | State |
-| --- | --- | --- |
-| #1 | Repo & toolchain scaffold, exception hierarchy | merged |
-| #2 | Authentication & session layer | merged |
-| #3 | Core client, SObject CRUD, request hardening | merged |
-| #4 | SOQL/SOSL engine and safe formatting | merged |
-| #5 | Bulk API 2.0 | merged |
-| #6 | Metadata & org describe | merged |
-| #7 | Incremental local mirror (`mirror.py`) | merged |
-| #8 | CRM domain model & CSV ingest pipeline (`crm.py`, `ingest.py`) | merged |
-| #9 | CLI, stale-contact radar & schema diff (`cli.py`) | merged |
-| #10 | Dev-org seed script, docs reconciliation & `0.1.0` release | merged |
+## Architecture
 
-The full breakdown, including the libraries adopted per slice and the Phase 2
-use-case options, lives in [`docs/ROADMAP.md`](docs/ROADMAP.md).
+```mermaid
+flowchart LR
+    subgraph WB["Use Case: Offline CRM Workbench"]
+        CLI["Typer CLI (apexbridge)"]
+        CRM["Pipeline & Fuzzy CSV Ingest"]
+        MIR["DuckDB + Polars Mirror"]
+        CLI --> CRM --> MIR
+    end
 
-## Authentication
+    subgraph LIB["Python Client Library"]
+        AUTH["SalesforceLogin - OAuth & JWT"]
+        REST["Salesforce REST · Apex · SOQL"]
+        BULK["Bulk API 2.0 & Metadata"]
+        AUTH --> REST --> BULK
+    end
 
-`SalesforceLogin` covers the four flows most orgs use. The direct flow makes no
-network call, which makes it the right one for tests and for token handoff from
-another process.
+    subgraph SF["Salesforce Org"]
+        TOKEN["/services/oauth2/token"]
+        DATA["/services/data/v62.0/"]
+        APEX["/apexrest/* JSON APIs"]
+    end
+
+    MIR -->|"sync & upsert"| REST
+    AUTH -->|"Connected App HTTPS"| TOKEN
+    REST -->|"REST / SOQL JSON"| DATA
+    REST -->|"apexecute()"| APEX
+```
+
+## OAuth & Connected Apps
+
+`SalesforceLogin` supports four authentication flows, never follows redirects on token requests, and validates that every `instance_url` is HTTPS on a Salesforce-owned domain:
 
 ```python
 from apexbridge import SalesforceLogin
 
-# 1. Existing session: no network call
-login = SalesforceLogin(instance_url="https://acme.my.salesforce.com", session_id="00D...!AQ4AQ")
-
-# 2. Connected-app password flow (add domain="test" for sandbox)
+# 1. Connected App OAuth2 password flow (use domain="test" for sandboxes)
 login = SalesforceLogin(
     username="me@example.com",
     password="...",
@@ -54,7 +61,7 @@ login = SalesforceLogin(
     consumer_secret="...",
 )
 
-# 3. JWT bearer: no stored password, signs a short-lived assertion
+# 2. Connected App JWT bearer flow (signed assertion, no stored password)
 login = SalesforceLogin(
     username="me@example.com",
     consumer_key="...",
@@ -62,146 +69,103 @@ login = SalesforceLogin(
     privatekey_file="server.key",
 )
 
-# 4. OAuth2 client credentials
+# 3. OAuth2 client-credentials flow  |  4. Direct session (no network call)
 login = SalesforceLogin(consumer_key="...", consumer_secret="...")
-
-login.instance_url  # https://acme.my.salesforce.com
-login.session_id  # access token
+login = SalesforceLogin(instance_url="https://acme.my.salesforce.com", session_id="00D...!AQ4AQ")
 ```
 
-`domain` accepts `"login"`, `"test"`, a My Domain label (`"acme"` expands to
-`acme.my.salesforce.com`), or a full Salesforce host. Instance URLs are
-canonicalised and rejected unless they are HTTPS, on a Salesforce-owned domain,
-and free of paths, ports, query strings, and embedded credentials. Token
-requests never follow redirects, so credentials cannot be replayed to another
-host. Keep credentials in environment variables or an untracked `.env`.
+## REST APIs, Apex & SOQL
 
-
-## Core client
+```mermaid
+sequenceDiagram
+    participant App as Python App
+    participant Auth as SalesforceLogin
+    participant SF as Salesforce Org
+    App->>Auth: Connected App key/secret or JWT
+    Auth->>SF: POST /services/oauth2/token
+    SF-->>Auth: JSON (access_token, instance_url)
+    App->>SF: GET /services/data/v62.0/query/?q=SOQL
+    SF-->>App: JSON (records, nextRecordsUrl)
+    App->>SF: POST /services/data/v62.0/apexrest/cases/close (JSON)
+    SF-->>App: JSON Apex response
+```
 
 ```python
-from apexbridge import Salesforce
+from apexbridge import Salesforce, format_soql
 
-sf = Salesforce(instance_url="https://acme.my.salesforce.com", session_id="00D...!AQ4AQ")
+sf = Salesforce.from_login(login)  # Reuses validated session & OAuth bearer header
 
+# SObject REST CRUD (JSON request/response)
 account = sf.Account.create({"Name": "Acme"})
 sf.Account.update(account["id"], {"Industry": "Software"})
 record = sf.Account.get(account["id"])
-sf.Account.delete(account["id"])
-```
 
-`Salesforce.from_login(login)` reuses a completed `SalesforceLogin` session and
-headers. Every request URL is rebuilt from the instance URL, record IDs are
-validated before they become path segments, and redirects are never followed.
-Transient 5xx and 429 responses are retried only for idempotent methods, so a
-create is never duplicated by the retry policy.
+# Custom Apex REST endpoint (/services/data/v62.0/apexrest/cases/close)
+apex_result = sf.apexecute("cases/close", data={"caseId": "500xx000000b9xyz"}, method="POST")
 
-## Queries
+# Parameterized SOQL & safe same-instance JSON pagination
+soql = format_soql("SELECT Id, Name FROM Account WHERE Name = {name}", name="Acme")
+page = sf.query(soql)
+all_contacts = list(sf.query_all_iter("SELECT Id, Email FROM Contact"))
 
-```python
-from apexbridge import format_soql
-
-result = sf.query(format_soql("SELECT Id, Name FROM Account WHERE Name = {name}", name="Acme"))
-for record in sf.query_all_iter("SELECT Id FROM Contact"):
-    ...
-records = sf.query_all("SELECT Id FROM Contact")
-```
-
-`format_soql` quotes and escapes values by type; `{value:like}` escapes LIKE
-wildcards and `{value:literal}` injects a trusted fragment raw. `query_more`
-accepts only same-instance `/services/data/` paths, so a pagination URL cannot
-redirect the session token.
-
-## Bulk 2.0
-
-```python
-# Constant-memory CSV ingest with auto-batching and parallel uploads
+# Bulk API 2.0 constant-memory upload & streaming query download
 sf.bulk2.Account.insert(
     records=[{"Name": "Acme"}, {"Name": "Globex"}], batch_size=10000, concurrency=5
 )
-
-# Streaming query results to files (avoids loading all data in memory)
-for result_file in sf.bulk2.Account.download("SELECT Id, Name FROM Account", "/tmp/out"):
-    process(result_file["file"])
-
-# Per-batch fallout preserved row-for-row
-results = sf.bulk2.Account.get_all_ingest_records(job_id)
+for part in sf.bulk2.Account.download("SELECT Id, Name FROM Account", "/tmp/out"):
+    process(part["file"])
 ```
 
-Every job URL is rebuilt from the authenticated instance URL. CSV is generated
-with the stdlib `csv` module. `tenacity` drives bounded exponential-backoff
-polling; `concurrent.futures` runs batch uploads in parallel. Fallout CSVs
-preserve the original row alongside Salesforce error codes.
+- **Request hardening:** Record IDs, SObject names, Apex paths, and `query_more` pagination paths are validated before building URLs; redirects are rejected; only idempotent verbs (`GET`, `HEAD`, `PUT`, `PATCH`, `DELETE`) retry on `429`/`5xx`.
 
 ## Workbench CLI
 
-After `uv sync`, the `apexbridge` console script gives an offline-first CRM
-workbench over the local DuckDB mirror. Only `sync` and `ingest apply --apply`
-talk to Salesforce.
+Only `sync` and `ingest apply --apply` contact Salesforce; every other command runs offline against DuckDB (`--db`, default `apexbridge.duckdb`).
 
 ```bash
-# Pull SObjects into the mirror (credentials from env)
-export SALESFORCE_USERNAME=me@example.com
-export SALESFORCE_PASSWORD=... SALESFORCE_SECURITY_TOKEN=...
+# Sync Salesforce SObjects into the local DuckDB mirror (stores typed columns + _raw JSON)
+export SALESFORCE_USERNAME=me@example.com SALESFORCE_PASSWORD=... SALESFORCE_SECURITY_TOKEN=...
 apexbridge sync Contact Account --db workbench.duckdb
 
-# Offline: contacts, companies, pipeline, follow-ups, stale radar
+# Offline CRM: contacts, companies, job-application pipeline, follow-ups, stale radar
 apexbridge contacts add --first Grace --last Hopper --email grace@example.com
-apexbridge contacts search hopper
-apexbridge companies add --name Globex --industry Manufacturing
 apexbridge pipeline add --role "Staff Engineer" --stage applied
 apexbridge pipeline radar
-apexbridge pipeline summary
 apexbridge stale --days 30
 
-# CSV dedupe & bulk upsert (dry-run by default; --apply writes to Salesforce)
+# CSV fuzzy dedupe & Bulk 2.0 upsert (dry-run by default; --apply writes to Salesforce)
 apexbridge ingest plan contacts.csv --db workbench.duckdb
 apexbridge ingest apply contacts.csv --apply --fallout fallout.csv --db workbench.duckdb
 
-# Schema snapshots, ad-hoc local SQL, and exports over the mirror
-apexbridge schema snapshot --output schema.yaml --db workbench.duckdb
-apexbridge schema diff old.yaml schema.yaml
+# Local SQL analytics, schema drift checks, and exports
 apexbridge query "SELECT Stage, COUNT(*) FROM Application GROUP BY Stage"
+apexbridge schema snapshot --output schema.yaml && apexbridge schema diff old.yaml schema.yaml
 apexbridge export Contact --output contacts.csv
 ```
 
-Every command accepts `--db`; the default is `apexbridge.duckdb` in the current
-directory. A helper script `scripts/seed_dev_org.py` (dry-run by default; pass
-`--yes` to write) can populate a Developer Edition org with sample records.
+`scripts/seed_dev_org.py` (dry-run unless `--yes` is passed) seeds a Developer Edition org with sample `Account` and `Contact` records.
 
-## Development
+## Development & Layout
 
 Requires [uv](https://docs.astral.sh/uv/) and Python 3.10+.
 
 ```bash
 uv sync
-uv run ruff check .
-uv run ruff format --check src tests scripts
-uv run mypy .
+uv run ruff check . && uv run ruff format --check . && uv run mypy .
 uv run pytest -q --cov --cov-report=term-missing
 ```
 
-## Layout
-
 ```text
 src/apexbridge/
-  api.py, bulk2.py, exceptions.py, format.py, login.py, metadata.py, _urls.py  # Phase 1 library
-  mirror.py, crm.py, ingest.py, cli.py                                         # Phase 2 workbench
-scripts/seed_dev_org.py  # dev-org sample data seeder (--yes gate)
-tests/                   # pytest suite, one file per module
-docs/ROADMAP.md          # slice plan and library decisions
-docs/adr/                # architecture decision records
-CHANGELOG.md             # release history
+  login.py, api.py, format.py, bulk2.py, metadata.py, exceptions.py, _urls.py  # Phase 1 Salesforce client
+  mirror.py, crm.py, ingest.py, cli.py                                         # Phase 2 CRM workbench
+scripts/seed_dev_org.py   # Dev-org sample seeder (--yes gate)
+docs/ROADMAP.md           # Slice roadmap (PRs #1–#10, delivered as 0.1.0)
+docs/adr/                 # Architecture decision records
 ```
 
-## Principles
+## Design Principles
 
-- **Adopt before building.** Auth signing, retries, CSV streaming, CLI parsing,
-  and local analytics use proven libraries; only Salesforce-specific glue is
-  written here.
-- **One direction of dependency.** The workbench imports the client's public
-  API. The client never imports the workbench.
-- **No request leaves the authenticated org.** Every session-bearing URL is
-  rebuilt from the validated instance URL, never from user-supplied paths.
-- **Secrets stay out of the repo.** Credentials come from environment variables
-  or an untracked `.env`; tokens are never logged.
+- **One-way dependency:** The CRM workbench imports the public client API; the client never imports workbench or analytics packages.
+- **Org isolation & secret hygiene:** Every session-bearing URL is rebuilt from the validated instance URL; credentials stay in env vars or an untracked `.env` and are never logged.
+- **Adopt proven primitives:** `PyJWT`, `pydantic`, `tenacity`, `zeep`, `duckdb`, `polars`, `rapidfuzz`, and `typer`/`rich` handle heavy lifting while security boundaries stay explicit.
