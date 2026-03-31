@@ -160,8 +160,6 @@ src/apexbridge/
   login.py, api.py, format.py, bulk2.py, metadata.py, exceptions.py, _urls.py  # Phase 1 Salesforce client
   mirror.py, crm.py, ingest.py, cli.py                                         # Phase 2 CRM workbench
 scripts/seed_dev_org.py   # Dev-org sample seeder (--yes gate)
-docs/ROADMAP.md           # Slice roadmap (PRs #1–#10, delivered as 0.1.0)
-docs/adr/                 # Architecture decision records
 ```
 
 ## Design Principles

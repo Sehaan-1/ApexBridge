@@ -32,3 +32,6 @@ exports/
 .vscode/
 .DS_Store
 Thumbs.db
+
+# Internal docs / notes
+docs/
