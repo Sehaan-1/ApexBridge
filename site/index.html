@@ -1,0 +1,811 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>ApexBridge — How-To Guide for Salesforce Python Client &amp; CRM Workbench</title>
+  <meta
+    name="description"
+    content="Practical guide for using ApexBridge: Connected App OAuth flows, Salesforce REST APIs, Apex REST, parameterized SOQL, Bulk API 2.0, and the offline DuckDB CRM workbench."
+  />
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link
+    href="https://fonts.googleapis.com/css2?family=Fraunces:opsz,wght@9..144,600;9..144,700&family=JetBrains+Mono:wght@400;500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap"
+    rel="stylesheet"
+  />
+  <style>
+    :root {
+      --bg: #f7f5f0;
+      --paper: #ffffff;
+      --ink: #141923;
+      --muted: #525d70;
+      --rule: #e2ddd3;
+      --accent: #0b4db8;
+      --accent-soft: #e9f0fc;
+      --teal: #0d7480;
+      --code-bg: #111622;
+      --code-ink: #e9eef8;
+      --code-muted: #8b98b0;
+      --warn-bg: #fff8eb;
+      --warn-border: #d99b26;
+      --mono: "JetBrains Mono", ui-monospace, SFMono-Regular, Menlo, monospace;
+      --sans: "Plus Jakarta Sans", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+      --serif: "Fraunces", Georgia, serif;
+    }
+
+    * { box-sizing: border-box; }
+    html { scroll-behavior: smooth; }
+    body {
+      margin: 0;
+      background: var(--bg);
+      color: var(--ink);
+      font-family: var(--sans);
+      line-height: 1.65;
+      -webkit-font-smoothing: antialiased;
+    }
+
+    a { color: var(--accent); text-decoration: none; }
+    a:hover { text-decoration: underline; }
+
+    header.topbar {
+      position: sticky;
+      top: 0;
+      z-index: 20;
+      backdrop-filter: blur(10px);
+      background: rgba(247, 245, 240, 0.9);
+      border-bottom: 1px solid var(--rule);
+    }
+    .topbar-inner {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 0.85rem 1.5rem;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 1rem;
+    }
+    .brand {
+      display: flex;
+      align-items: baseline;
+      gap: 0.65rem;
+      font-weight: 700;
+      letter-spacing: -0.02em;
+      color: var(--ink);
+    }
+    .brand-tag {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      font-weight: 500;
+      padding: 0.18rem 0.5rem;
+      border-radius: 999px;
+      background: var(--accent-soft);
+      color: var(--accent);
+    }
+    .top-links {
+      display: flex;
+      align-items: center;
+      gap: 1.25rem;
+      font-size: 0.9rem;
+      font-weight: 600;
+    }
+
+    .layout {
+      max-width: 1180px;
+      margin: 0 auto;
+      padding: 2.25rem 1.5rem 5rem;
+      display: grid;
+      grid-template-columns: 245px minmax(0, 1fr);
+      gap: 2.75rem;
+      align-items: start;
+    }
+
+    aside.toc {
+      position: sticky;
+      top: 4.5rem;
+      border-right: 1px solid var(--rule);
+      padding-right: 1.25rem;
+    }
+    .toc-title {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      letter-spacing: 0.08em;
+      text-transform: uppercase;
+      color: var(--muted);
+      margin: 0 0 0.75rem;
+    }
+    .toc ul {
+      list-style: none;
+      padding: 0;
+      margin: 0;
+      display: grid;
+      gap: 0.3rem;
+    }
+    .toc a {
+      display: block;
+      padding: 0.35rem 0.6rem;
+      border-radius: 6px;
+      color: var(--muted);
+      font-size: 0.88rem;
+      font-weight: 500;
+    }
+    .toc a.active,
+    .toc a:hover {
+      background: var(--paper);
+      color: var(--ink);
+      text-decoration: none;
+      box-shadow: 0 1px 0 var(--rule);
+    }
+    .toc-group {
+      margin-top: 1.15rem;
+      padding-top: 1rem;
+      border-top: 1px solid var(--rule);
+    }
+    .pill-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.35rem;
+      margin-top: 0.5rem;
+    }
+    .pill {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      padding: 0.16rem 0.48rem;
+      border-radius: 5px;
+      color: var(--muted);
+    }
+
+    main { min-width: 0; }
+
+    .hero {
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 14px;
+      padding: 2.25rem 2.25rem 2rem;
+      margin-bottom: 2.25rem;
+    }
+    .eyebrow {
+      font-family: var(--mono);
+      font-size: 0.78rem;
+      color: var(--teal);
+      text-transform: uppercase;
+      letter-spacing: 0.08em;
+      margin: 0 0 0.65rem;
+    }
+    h1 {
+      font-family: var(--serif);
+      font-size: clamp(2rem, 3.6vw, 2.85rem);
+      line-height: 1.12;
+      letter-spacing: -0.02em;
+      margin: 0 0 0.9rem;
+    }
+    .lead {
+      font-size: 1.06rem;
+      color: var(--muted);
+      max-width: 66ch;
+      margin: 0 0 1.4rem;
+    }
+    .hero-grid {
+      display: grid;
+      grid-template-columns: repeat(2, minmax(0, 1fr));
+      gap: 1rem;
+      margin-top: 1.25rem;
+    }
+    .card {
+      background: var(--bg);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      padding: 1rem 1.15rem;
+    }
+    .card h3 {
+      margin: 0 0 0.35rem;
+      font-size: 0.98rem;
+    }
+    .card p {
+      margin: 0;
+      font-size: 0.9rem;
+      color: var(--muted);
+    }
+
+    section.doc-section {
+      margin-bottom: 2.75rem;
+      scroll-margin-top: 5rem;
+    }
+    h2 {
+      font-family: var(--serif);
+      font-size: 1.65rem;
+      letter-spacing: -0.015em;
+      margin: 0 0 0.65rem;
+      padding-bottom: 0.45rem;
+      border-bottom: 1px solid var(--rule);
+    }
+    h3 {
+      font-size: 1.05rem;
+      margin: 1.35rem 0 0.45rem;
+    }
+    p { margin: 0 0 0.9rem; }
+    ul.clean {
+      margin: 0.4rem 0 1rem;
+      padding-left: 1.25rem;
+    }
+    ul.clean li { margin-bottom: 0.35rem; }
+
+    code {
+      font-family: var(--mono);
+      font-size: 0.86em;
+      background: #ece8df;
+      padding: 0.12rem 0.36rem;
+      border-radius: 4px;
+    }
+
+    .code-wrap {
+      position: relative;
+      margin: 0.75rem 0 1.25rem;
+      border-radius: 10px;
+      overflow: hidden;
+      background: var(--code-bg);
+      border: 1px solid #232b3d;
+    }
+    .code-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      padding: 0.45rem 0.9rem;
+      background: #171e2d;
+      border-bottom: 1px solid #242d41;
+      font-family: var(--mono);
+      font-size: 0.75rem;
+      color: var(--code-muted);
+    }
+    .copy-btn {
+      font-family: var(--mono);
+      font-size: 0.72rem;
+      background: #232d42;
+      color: var(--code-ink);
+      border: 1px solid #33405c;
+      border-radius: 5px;
+      padding: 0.2rem 0.55rem;
+      cursor: pointer;
+    }
+    .copy-btn:hover { background: #2f3b56; }
+    pre {
+      margin: 0;
+      padding: 1rem 1.1rem;
+      overflow-x: auto;
+      font-family: var(--mono);
+      font-size: 0.84rem;
+      line-height: 1.55;
+      color: var(--code-ink);
+    }
+    pre code {
+      background: transparent;
+      padding: 0;
+      font-size: inherit;
+    }
+
+    .tabs {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 0.4rem;
+      margin: 0.75rem 0 0.5rem;
+    }
+    .tab-btn {
+      font-family: var(--sans);
+      font-size: 0.85rem;
+      font-weight: 600;
+      border: 1px solid var(--rule);
+      background: var(--paper);
+      color: var(--muted);
+      padding: 0.42rem 0.8rem;
+      border-radius: 7px;
+      cursor: pointer;
+    }
+    .tab-btn.active {
+      background: var(--accent);
+      border-color: var(--accent);
+      color: #ffffff;
+    }
+    .tab-panel { display: none; }
+    .tab-panel.active { display: block; }
+
+    .callout {
+      background: var(--warn-bg);
+      border-left: 3px solid var(--warn-border);
+      padding: 0.85rem 1rem;
+      border-radius: 0 8px 8px 0;
+      font-size: 0.92rem;
+      margin: 1rem 0;
+    }
+
+    table {
+      width: 100%;
+      border-collapse: collapse;
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 10px;
+      overflow: hidden;
+      font-size: 0.9rem;
+      margin: 0.75rem 0 1.25rem;
+    }
+    th, td {
+      text-align: left;
+      padding: 0.65rem 0.85rem;
+      border-bottom: 1px solid var(--rule);
+      vertical-align: top;
+    }
+    th {
+      background: #f1ede4;
+      font-size: 0.82rem;
+      text-transform: uppercase;
+      letter-spacing: 0.04em;
+      color: var(--muted);
+    }
+    tr:last-child td { border-bottom: none; }
+
+    .arch-box {
+      background: var(--paper);
+      border: 1px solid var(--rule);
+      border-radius: 12px;
+      padding: 1.25rem;
+      overflow-x: auto;
+    }
+
+    footer {
+      border-top: 1px solid var(--rule);
+      padding-top: 1.5rem;
+      margin-top: 3rem;
+      color: var(--muted);
+      font-size: 0.88rem;
+      display: flex;
+      justify-content: space-between;
+      flex-wrap: wrap;
+      gap: 0.75rem;
+    }
+
+    @media (max-width: 900px) {
+      .layout { grid-template-columns: 1fr; gap: 1.5rem; }
+      aside.toc { position: static; border-right: none; border-bottom: 1px solid var(--rule); padding: 0 0 1rem; }
+      .hero-grid { grid-template-columns: 1fr; }
+    }
+  </style>
+</head>
+<body>
+  <header class="topbar">
+    <div class="topbar-inner">
+      <div class="brand">
+        <span>ApexBridge</span>
+        <span class="brand-tag">v0.1.0 · Python 3.10+</span>
+      </div>
+      <nav class="top-links" aria-label="Primary">
+        <a href="#quickstart">Quickstart</a>
+        <a href="#auth">OAuth</a>
+        <a href="#rest-apex-soql">REST · Apex · SOQL</a>
+        <a href="#workbench">CRM Workbench</a>
+        <a href="https://github.com/Sehaan-1/ApexBridge" target="_blank" rel="noopener">GitHub</a>
+      </nav>
+    </div>
+  </header>
+
+  <div class="layout">
+    <aside class="toc" aria-label="Guide navigation">
+      <p class="toc-title">How-To Guide</p>
+      <ul>
+        <li><a href="#overview" class="active">Overview &amp; Use Case</a></li>
+        <li><a href="#quickstart">1. Install &amp; Credentials</a></li>
+        <li><a href="#auth">2. OAuth &amp; Connected Apps</a></li>
+        <li><a href="#rest-apex-soql">3. REST, Apex &amp; SOQL</a></li>
+        <li><a href="#bulk-metadata">4. Bulk 2.0 &amp; Metadata</a></li>
+        <li><a href="#workbench">5. Offline CRM Workbench</a></li>
+        <li><a href="#ingest">6. Safe CSV Ingest</a></li>
+        <li><a href="#architecture">7. Architecture &amp; Security</a></li>
+      </ul>
+
+      <div class="toc-group">
+        <p class="toc-title">Stack &amp; Surfaces</p>
+        <div class="pill-row">
+          <span class="pill">Python</span>
+          <span class="pill">Salesforce</span>
+          <span class="pill">REST APIs</span>
+          <span class="pill">Apex</span>
+          <span class="pill">SOQL</span>
+          <span class="pill">Connected Apps</span>
+          <span class="pill">OAuth</span>
+          <span class="pill">JSON</span>
+          <span class="pill">DuckDB</span>
+        </div>
+      </div>
+    </aside>
+
+    <main>
+      <section id="overview" class="hero">
+        <p class="eyebrow">User Guide &amp; Reference</p>
+        <h1>How to use ApexBridge</h1>
+        <p class="lead">
+          ApexBridge is a typed, security-hardened <strong>Python</strong> library for
+          <strong>Salesforce REST APIs</strong>, custom <strong>Apex</strong> endpoints,
+          parameterized <strong>SOQL</strong>, <strong>Bulk API 2.0</strong>, and
+          <strong>Connected App OAuth</strong> flows—paired with an offline-first
+          <strong>Personal Career &amp; Network CRM Workbench</strong>.
+        </p>
+
+        <div class="hero-grid">
+          <div class="card">
+            <h3>Use Case 1 · Python Salesforce Client</h3>
+            <p>
+              Embed directly in scripts or services to authenticate via Connected Apps, query
+              records with safe SOQL escaping, invoke <code>/apexrest/</code> endpoints, and
+              decode JSON responses into typed Python dicts.
+            </p>
+          </div>
+          <div class="card">
+            <h3>Use Case 2 · Offline CRM Workbench</h3>
+            <p>
+              Mirror Salesforce <code>Contact</code> and <code>Account</code> SObjects into DuckDB
+              and Polars, track job applications and follow-up deadlines offline, spot stale
+              contacts, and run dry-run Bulk 2.0 CSV upserts.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <section id="quickstart" class="doc-section">
+        <h2>1. Install &amp; Configure Credentials</h2>
+        <p>
+          ApexBridge requires <strong>Python 3.10+</strong> and uses
+          <a href="https://docs.astral.sh/uv/" target="_blank" rel="noopener">uv</a> for
+          reproducible installs.
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-bar"><span>shell · install &amp; verify</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code>git clone https://github.com/Sehaan-1/ApexBridge.git
+cd ApexBridge
+uv sync
+uv run apexbridge version</code></pre>
+        </div>
+
+        <p>
+          For CLI commands that talk to Salesforce (<code>sync</code> and
+          <code>ingest apply --apply</code>), supply Connected App / org credentials via
+          environment variables or CLI options—never commit secrets to git:
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-bar"><span>shell · environment variables</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code>export SALESFORCE_USERNAME="you@example.com"
+export SALESFORCE_PASSWORD="your-password"
+export SALESFORCE_SECURITY_TOKEN="your-security-token"
+# Optional: "test" for sandboxes, or your My Domain label (e.g. "acme")
+export SALESFORCE_DOMAIN="login"</code></pre>
+        </div>
+
+        <div class="callout">
+          <strong>Offline-first rule:</strong> Only <code>apexbridge sync</code> and
+          <code>apexbridge ingest apply --apply</code> contact Salesforce. Every other CLI command
+          operates locally against DuckDB (<code>apexbridge.duckdb</code> by default, override with
+          <code>--db</code>).
+        </div>
+      </section>
+
+      <section id="auth" class="doc-section">
+        <h2>2. OAuth &amp; Connected Apps</h2>
+        <p>
+          <code>SalesforceLogin</code> supports four authentication flows. Every token request is
+          sent over HTTPS to a validated Salesforce domain, redirects are never followed, and
+          returned <code>instance_url</code> values are verified against Salesforce-owned hosts.
+        </p>
+
+        <div class="tabs" role="tablist" aria-label="Authentication flows">
+          <button class="tab-btn active" data-tab="auth-pw">Connected App Password</button>
+          <button class="tab-btn" data-tab="auth-jwt">JWT Bearer</button>
+          <button class="tab-btn" data-tab="auth-cc">Client Credentials</button>
+          <button class="tab-btn" data-tab="auth-direct">Direct Session</button>
+        </div>
+
+        <div id="auth-pw" class="tab-panel active">
+          <div class="code-wrap">
+            <div class="code-bar"><span>python · OAuth2 password grant</span><button class="copy-btn" data-copy>Copy</button></div>
+            <pre><code>from apexbridge import Salesforce, SalesforceLogin
+
+login = SalesforceLogin(
+    username="me@example.com",
+    password="...",
+    security_token="...",
+    consumer_key="YOUR_CONNECTED_APP_KEY",
+    consumer_secret="YOUR_CONNECTED_APP_SECRET",
+    domain="login",  # or "test" for sandbox, or "my-org" for My Domain
+)
+sf = Salesforce.from_login(login)</code></pre>
+          </div>
+        </div>
+
+        <div id="auth-jwt" class="tab-panel">
+          <div class="code-wrap">
+            <div class="code-bar"><span>python · Connected App JWT bearer (no password)</span><button class="copy-btn" data-copy>Copy</button></div>
+            <pre><code>from apexbridge import Salesforce, SalesforceLogin
+
+login = SalesforceLogin(
+    username="me@example.com",
+    consumer_key="YOUR_CONNECTED_APP_KEY",
+    consumer_secret="YOUR_CONNECTED_APP_SECRET",
+    privatekey_file="server.key",  # or privatekey="&lt;PEM string&gt;"
+    jwt_expiration=300,
+)
+sf = Salesforce.from_login(login)</code></pre>
+          </div>
+        </div>
+
+        <div id="auth-cc" class="tab-panel">
+          <div class="code-wrap">
+            <div class="code-bar"><span>python · OAuth2 client credentials</span><button class="copy-btn" data-copy>Copy</button></div>
+            <pre><code>from apexbridge import Salesforce, SalesforceLogin
+
+login = SalesforceLogin(
+    consumer_key="YOUR_CONNECTED_APP_KEY",
+    consumer_secret="YOUR_CONNECTED_APP_SECRET",
+    domain="acme",  # expands to acme.my.salesforce.com
+)
+sf = Salesforce.from_login(login)</code></pre>
+          </div>
+        </div>
+
+        <div id="auth-direct" class="tab-panel">
+          <div class="code-wrap">
+            <div class="code-bar"><span>python · existing token (zero network calls)</span><button class="copy-btn" data-copy>Copy</button></div>
+            <pre><code>from apexbridge import Salesforce
+
+sf = Salesforce(
+    instance_url="https://acme.my.salesforce.com",
+    session_id="00D...!AQ4AQ",
+)</code></pre>
+          </div>
+        </div>
+      </section>
+
+      <section id="rest-apex-soql" class="doc-section">
+        <h2>3. Salesforce REST APIs, Apex REST &amp; SOQL</h2>
+        <p>
+          All REST calls rebuild URLs from your validated <code>instance_url</code>, decode JSON
+          responses into Python dicts, and retry transient <code>429</code>/<code>5xx</code> errors
+          only on idempotent HTTP verbs (<code>GET</code>, <code>HEAD</code>, <code>PUT</code>,
+          <code>PATCH</code>, <code>DELETE</code>)—so <code>create()</code> is never duplicated.
+        </p>
+
+        <h3>SObject REST CRUD</h3>
+        <div class="code-wrap">
+          <div class="code-bar"><span>python · SObject CRUD &amp; describe</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code># Create, update, fetch, upsert, and delete via REST JSON APIs
+created = sf.Account.create({"Name": "Acme Corp", "Industry": "Software"})
+account_id = created["id"]
+
+sf.Account.update(account_id, {"Website": "https://acme.example.com"})
+record = sf.Account.get(account_id)
+sf.Account.upsert("External_Id__c/EXT-42", {"Name": "Acme Corp"})
+meta = sf.Account.describe()
+sf.Account.delete(account_id)</code></pre>
+        </div>
+
+        <h3>Custom Apex REST Endpoints (<code>apexecute</code>)</h3>
+        <div class="code-wrap">
+          <div class="code-bar"><span>python · call /services/data/v62.0/apexrest/...</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code># Sends JSON to /services/data/v62.0/apexrest/cases/close and decodes JSON response
+result = sf.apexecute(
+    "cases/close",
+    data={"caseId": "500xx000000b9xyz", "resolution": "Resolved via ApexBridge"},
+    method="POST",
+)</code></pre>
+        </div>
+
+        <h3>Parameterized SOQL &amp; Safe Pagination</h3>
+        <div class="code-wrap">
+          <div class="code-bar"><span>python · format_soql, query_all_iter &amp; SOSL</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code>from apexbridge import format_soql
+
+# Quotes strings, booleans, lists, dates, and escapes LIKE wildcards safely
+soql = format_soql(
+    "SELECT Id, Name FROM Account WHERE Name LIKE {pattern} AND Industry IN {industries}",
+    pattern="%Acme%",
+    industries=["Software", "Technology"],
+)
+
+# Single page, lazy iterator across nextRecordsUrl pages, or full list
+page = sf.query(soql)
+for row in sf.query_all_iter("SELECT Id, Email FROM Contact"):
+    print(row["Id"], row.get("Email"))
+
+# SOSL search
+hits = sf.quick_search("Acme")</code></pre>
+        </div>
+      </section>
+
+      <section id="bulk-metadata" class="doc-section">
+        <h2>4. Bulk API 2.0 &amp; Metadata API</h2>
+        <p>
+          High-volume jobs stream CSV batches with constant memory, bounded exponential-backoff
+          polling, and row-level fallout retrieval.
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-bar"><span>python · Bulk 2.0 upload, streaming download &amp; Metadata deploy</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code># Bulk 2.0 insert with auto-batching and concurrent batch uploads
+summary = sf.bulk2.Account.insert(
+    records=[{"Name": "Acme"}, {"Name": "Globex"}],
+    batch_size=10000,
+    concurrency=5,
+)
+
+# Stream Bulk 2.0 SOQL query results directly to disk
+for chunk in sf.bulk2.Account.download("SELECT Id, Name FROM Account", "/tmp/sf-out"):
+    print("Downloaded:", chunk["file"])
+
+# Metadata API (uses bundled WSDL via zeep)
+async_id, state = sf.deploy(package_zip_bytes, check_only=True)
+status = sf.check_deploy_status(async_id)</code></pre>
+        </div>
+      </section>
+
+      <section id="workbench" class="doc-section">
+        <h2>5. Offline CRM Workbench CLI</h2>
+        <p>
+          The <code>apexbridge</code> CLI turns the client into a local-first career and network CRM
+          backed by DuckDB and Polars.
+        </p>
+
+        <table>
+          <thead>
+            <tr><th>Workflow</th><th>Command</th><th>What it does</th></tr>
+          </thead>
+          <tbody>
+            <tr>
+              <td>Sync org mirror</td>
+              <td><code>apexbridge sync Contact Account --db crm.duckdb</code></td>
+              <td>Pulls SObjects via Bulk 2.0; stores typed columns + <code>_raw</code> JSON; uses incremental watermarks after first run.</td>
+            </tr>
+            <tr>
+              <td>Track contacts</td>
+              <td><code>apexbridge contacts add --first Grace --last Hopper --email grace@example.com</code></td>
+              <td>Adds contacts locally; search with <code>contacts search</code> and log outreach with <code>contacts log</code>.</td>
+            </tr>
+            <tr>
+              <td>Job pipeline</td>
+              <td><code>apexbridge pipeline add --role "Staff Engineer" --stage applied</code></td>
+              <td>Tracks companies, application stages, and <code>pipeline stage</code> transitions; view breakdown with <code>pipeline summary</code>.</td>
+            </tr>
+            <tr>
+              <td>Follow-ups &amp; stale radar</td>
+              <td><code>apexbridge pipeline radar</code> · <code>apexbridge stale --days 30</code></td>
+              <td>Highlights pending/overdue follow-ups and contacts with no logged interaction in N days.</td>
+            </tr>
+            <tr>
+              <td>Local SQL &amp; export</td>
+              <td><code>apexbridge query "SELECT Stage, COUNT(*) FROM Application GROUP BY Stage"</code></td>
+              <td>Runs read-only SQL over DuckDB; exports any table via <code>export Contact --format parquet -o contacts.parquet</code>.</td>
+            </tr>
+            <tr>
+              <td>Schema drift</td>
+              <td><code>apexbridge schema snapshot -o s.yaml &amp;&amp; apexbridge schema diff old.yaml s.yaml</code></td>
+              <td>Snapshots DuckDB column types to YAML and exits non-zero if columns were added, removed, or retyped.</td>
+            </tr>
+          </tbody>
+        </table>
+
+        <div class="code-wrap">
+          <div class="code-bar"><span>shell · optional dev-org sample seeder</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code># Dry-run by default; pass --yes to create sample Account &amp; Contact records in a Developer Edition org
+uv run python scripts/seed_dev_org.py --yes</code></pre>
+        </div>
+      </section>
+
+      <section id="ingest" class="doc-section">
+        <h2>6. Safe CSV Dedupe &amp; Dry-Run Bulk Upserts</h2>
+        <p>
+          Before writing external recruiter or networking CSVs to Salesforce, ApexBridge normalizes
+          rows with Pydantic, matches deterministic emails as <code>UPDATE</code>, flags ambiguous
+          fuzzy name matches (<code>rapidfuzz</code>) as <code>REVIEW</code>, and refuses to write
+          unless <code>--apply</code> is passed and zero unresolved <code>REVIEW</code> rows remain.
+        </p>
+
+        <div class="code-wrap">
+          <div class="code-bar"><span>shell · plan, review, and apply with fallout CSV</span><button class="copy-btn" data-copy>Copy</button></div>
+          <pre><code># 1. Inspect CREATE / UPDATE / SKIP / REVIEW counts locally
+apexbridge ingest plan contacts.csv --threshold 85 --db crm.duckdb
+
+# 2. Dry-run apply (prints plan without touching Salesforce)
+apexbridge ingest apply contacts.csv --db crm.duckdb
+
+# 3. Execute Bulk 2.0 upsert against Salesforce and capture failed rows
+apexbridge ingest apply contacts.csv --apply --fallout fallout.csv --db crm.duckdb</code></pre>
+        </div>
+      </section>
+
+      <section id="architecture" class="doc-section">
+        <h2>7. Architecture &amp; Security Boundaries</h2>
+        <div class="arch-box">
+          <svg viewBox="0 0 820 210" width="100%" role="img" aria-label="ApexBridge architecture diagram showing one-way dependency from CLI workbench to Python client to Salesforce Org">
+            <rect x="12" y="24" width="230" height="160" rx="10" fill="#f7f5f0" stroke="#d5cfc2" />
+            <text x="28" y="50" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700" fill="#141923">Phase 2 · Offline Workbench</text>
+            <text x="28" y="76" font-family="JetBrains Mono, monospace" font-size="11" fill="#525d70">cli.py (Typer + Rich)</text>
+            <text x="28" y="98" font-family="JetBrains Mono, monospace" font-size="11" fill="#525d70">crm.py &amp; ingest.py</text>
+            <text x="28" y="120" font-family="JetBrains Mono, monospace" font-size="11" fill="#525d70">mirror.py (DuckDB + Polars)</text>
+            <text x="28" y="156" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#0d7480">Reads &amp; SQL stay 100% local</text>
+
+            <rect x="295" y="24" width="230" height="160" rx="10" fill="#e9f0fc" stroke="#9db8ea" />
+            <text x="311" y="50" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700" fill="#0b4db8">Phase 1 · Python Client</text>
+            <text x="311" y="76" font-family="JetBrains Mono, monospace" font-size="11" fill="#1e293b">login.py &amp; _urls.py</text>
+            <text x="311" y="98" font-family="JetBrains Mono, monospace" font-size="11" fill="#1e293b">api.py &amp; format.py</text>
+            <text x="311" y="120" font-family="JetBrains Mono, monospace" font-size="11" fill="#1e293b">bulk2.py &amp; metadata.py</text>
+            <text x="311" y="156" font-family="Plus Jakarta Sans, sans-serif" font-size="11" fill="#0b4db8">HTTPS · No redirects · Retries</text>
+
+            <rect x="578" y="24" width="230" height="160" rx="10" fill="#111622" stroke="#242d41" />
+            <text x="594" y="50" font-family="Plus Jakarta Sans, sans-serif" font-size="13" font-weight="700" fill="#ffffff">Salesforce Org</text>
+            <text x="594" y="78" font-family="JetBrains Mono, monospace" font-size="11" fill="#9fb4d8">/services/oauth2/token</text>
+            <text x="594" y="100" font-family="JetBrains Mono, monospace" font-size="11" fill="#9fb4d8">/services/data/v62.0/</text>
+            <text x="594" y="122" font-family="JetBrains Mono, monospace" font-size="11" fill="#9fb4d8">/apexrest/* JSON APIs</text>
+            <text x="594" y="144" font-family="JetBrains Mono, monospace" font-size="11" fill="#9fb4d8">/jobs/ingest &amp; /Soap/m/</text>
+
+            <path d="M244 104 L291 104" stroke="#0d7480" stroke-width="2" marker-end="url(#arrow)" />
+            <path d="M527 104 L574 104" stroke="#0b4db8" stroke-width="2" marker-end="url(#arrow)" />
+            <defs>
+              <marker id="arrow" markerWidth="8" markerHeight="8" refX="6" refY="4" orient="auto">
+                <path d="M0,0 L8,4 L0,8 Z" fill="#0b4db8" />
+              </marker>
+            </defs>
+          </svg>
+        </div>
+
+        <ul class="clean" style="margin-top: 1rem;">
+          <li><strong>One-way dependency:</strong> Workbench modules import the public client API; Phase 1 client modules never import DuckDB, Polars, or Typer.</li>
+          <li><strong>Org isolation:</strong> Record IDs, SObject names, Apex paths, and <code>query_more</code> paths are validated before building any URL; redirects are blocked.</li>
+          <li><strong>Secret hygiene:</strong> Credentials stay in environment variables or an untracked <code>.env</code> and tokens are never logged.</li>
+        </ul>
+      </section>
+
+      <footer>
+        <span>ApexBridge · Typed Salesforce REST, Apex &amp; SOQL client + CRM workbench</span>
+        <span><a href="https://github.com/Sehaan-1/ApexBridge" target="_blank" rel="noopener">github.com/Sehaan-1/ApexBridge</a></span>
+      </footer>
+    </main>
+  </div>
+
+  <script>
+    // Copy buttons
+    document.querySelectorAll("[data-copy]").forEach((btn) => {
+      btn.addEventListener("click", async () => {
+        const code = btn.closest(".code-wrap").querySelector("pre code").innerText;
+        await navigator.clipboard.writeText(code);
+        const orig = btn.textContent;
+        btn.textContent = "Copied";
+        setTimeout(() => { btn.textContent = orig; }, 1300);
+      });
+    });
+
+    // Auth flow tabs
+    document.querySelectorAll(".tab-btn").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const target = btn.getAttribute("data-tab");
+        document.querySelectorAll(".tab-btn").forEach((b) => b.classList.remove("active"));
+        document.querySelectorAll(".tab-panel").forEach((p) => p.classList.remove("active"));
+        btn.classList.add("active");
+        document.getElementById(target).classList.add("active");
+      });
+    });
+
+    // Scrollspy for TOC
+    const links = Array.from(document.querySelectorAll(".toc a"));
+    const sections = links.map((l) => document.querySelector(l.getAttribute("href"))).filter(Boolean);
+    const observer = new IntersectionObserver(
+      (entries) => {
+        entries.forEach((entry) => {
+          if (entry.isIntersecting) {
+            links.forEach((l) => l.classList.toggle("active", l.getAttribute("href") === `#${entry.target.id}`));
+          }
+        });
+      },
+      { rootMargin: "-25% 0px -65% 0px" }
+    );
+    sections.forEach((s) => observer.observe(s));
+  </script>
+</body>
+</html>
