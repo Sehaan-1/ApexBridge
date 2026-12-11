@@ -12,8 +12,8 @@ Every call parses **JSON** responses into typed Python structures while enforcin
 
 ## Use Case
 
-1. **Salesforce Integration Library ** — A standalone Python client covering Connected App **OAuth** flows, SObject CRUD via **Salesforce REST APIs**, custom **Apex** endpoint invocation (`/apexrest/`), injection-safe **SOQL** queries, **Bulk 2.0** CSV streaming, and SOAP **Metadata API** deploys.
-2. **Personal Career & Network CRM Workbench ** — An offline-first CLI built for solo job-search pipeline tracking and network upkeep against a Salesforce Developer Edition org:
+1. **Salesforce Integration Library** — A standalone Python client covering Connected App **OAuth** flows, SObject CRUD via **Salesforce REST APIs**, custom **Apex** endpoint invocation (`/apexrest/`), injection-safe **SOQL** queries, **Bulk 2.0** CSV streaming, and SOAP **Metadata API** deploys.
+2. **Personal Career & Network CRM Workbench** — An offline-first CLI built for solo job-search pipeline tracking and network upkeep against a Salesforce Developer Edition org:
    - **Offline SObject mirror:** Syncs `Contact`/`Account` records and raw **JSON** payloads incrementally into DuckDB + Polars for instant local SQL queries and CSV/Parquet exports.
    - **Pipeline & relationship radar:** Logs outreach interactions, tracks application stages (`researching` → `applied` → `phone_screen` → `technical_interview` → `onsite_interview` → `offer`), flags overdue follow-ups, and surfaces stale contacts.
    - **Safe bulk CSV imports:** Deduplicates messy contact CSVs via `rapidfuzz`, previews creates/updates/ambiguous `REVIEW` rows in dry-run mode, and runs Bulk 2.0 upserts with fallout CSVs only on `--apply`.

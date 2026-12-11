@@ -402,8 +402,15 @@ class CRMRepository:
         return contact
 
     def delete_contact(self, contact_id: str) -> bool:
-        result = self.mirror.conn.execute("DELETE FROM Contact WHERE Id = ?", [contact_id])
-        return result.rowcount > 0
+        # DuckDB 1.x (resolved on Python 3.10) reports rowcount=-1 for DELETE,
+        # so check existence instead of relying on the cursor rowcount.
+        exists = self.mirror.conn.execute(
+            "SELECT 1 FROM Contact WHERE Id = ?", [contact_id]
+        ).fetchone()
+        if exists is None:
+            return False
+        self.mirror.conn.execute("DELETE FROM Contact WHERE Id = ?", [contact_id])
+        return True
 
     def list_contacts(
         self, company_id: str | None = None, limit: int = 100, offset: int = 0
